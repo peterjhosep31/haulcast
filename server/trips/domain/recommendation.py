@@ -11,6 +11,11 @@ Preference order (from the assessment):
   3. lowest average risk
   4. shortest travel time
 Routes that cross any No Travel checkpoint are excluded first.
+
+Average risk only counts when routes differ by more than AVERAGE_RISK_TOLERANCE
+(0.05 of the 0-4 scale, the same margin the client uses to compare routes):
+below that the routes tie on risk and the faster one wins. Without a margin an
+average of 0.09 against 0.10 would send the truck 3 hours out of its way.
 """
 
 from dataclasses import dataclass, field
@@ -19,6 +24,10 @@ from math import inf
 
 from .checkpoints import Checkpoint
 from .risk import RiskAssessment, RiskLevel, Weather
+
+
+AVERAGE_RISK_TOLERANCE = 0.05
+_EPSILON = 1e-9
 
 
 @dataclass(frozen=True)
@@ -116,8 +125,8 @@ def summarize_route(
 
 def recommend(summaries: list[RouteSummary]) -> Recommendation:
     excluded = [s.route_id for s in summaries if s.has_no_travel]
-    eligible = sorted((s for s in summaries if not s.has_no_travel), key=_rank_key)
-    ranking = [s.route_id for s in eligible]
+    eligible = [s for s in summaries if not s.has_no_travel]
+    ranking = _ranking(eligible)
 
     if not eligible:
         return Recommendation(
@@ -130,7 +139,8 @@ def recommend(summaries: list[RouteSummary]) -> Recommendation:
             excluded=excluded,
         )
 
-    best = eligible[0]
+    by_id = {s.route_id: s for s in eligible}
+    best = by_id[ranking[0]]
     if len(eligible) == 1:
         if excluded:
             criterion = Criterion.ONLY_SAFE_ROUTE
@@ -140,42 +150,76 @@ def recommend(summaries: list[RouteSummary]) -> Recommendation:
             reason = "The only route available."
         return Recommendation(best.route_id, criterion, reason, ranking, excluded)
 
-    criterion, reason = _explain(best, eligible[1])
-    return Recommendation(best.route_id, criterion, reason, ranking, excluded)
+    criterion, reason = _explain(best, by_id[ranking[1]])
+    cost = _cost_of_choosing(best, eligible)
+    return Recommendation(best.route_id, criterion, f"{reason} {cost}" if cost else reason, ranking, excluded)
 
 
-def _rank_key(summary: RouteSummary) -> tuple[float, float, float, float]:
-    # Rounded so float noise in the distances never decides the order.
-    average = inf if summary.average_risk is None else round(summary.average_risk, 2)
-    return (
-        round(summary.severe_mi, 1),
-        round(summary.high_mi, 1),
-        average,
-        summary.duration_s,
-    )
+def _ranking(routes: list[RouteSummary]) -> list[str]:
+    """Route ids, best first: the winner of the routes left, again and again."""
+    left = list(routes)
+    order = []
+    while left:
+        winner = _winner(left)
+        order.append(winner.route_id)
+        left.remove(winner)
+    return order
+
+
+def _winner(routes: list[RouteSummary]) -> RouteSummary:
+    """
+    Narrow the routes down one criterion at a time. Severe and High miles are
+    compared exactly (rounded so float noise never decides); average risk only
+    separates routes that differ by more than AVERAGE_RISK_TOLERANCE, so a
+    hundredth of risk never costs hours of driving. The first of the routes
+    that still tie wins, which keeps the provider's order.
+    """
+    left = _lowest(routes, lambda s: round(s.severe_mi, 1))
+    left = _lowest(left, lambda s: round(s.high_mi, 1))
+    lowest = min(_average(s) for s in left)
+    left = [s for s in left if _average(s) <= lowest + AVERAGE_RISK_TOLERANCE + _EPSILON]
+    return min(left, key=lambda s: round(s.duration_s))
+
+
+def _lowest(routes: list[RouteSummary], key) -> list[RouteSummary]:
+    lowest = min(key(s) for s in routes)
+    return [s for s in routes if key(s) == lowest]
+
+
+def _average(summary: RouteSummary) -> float:
+    return inf if summary.average_risk is None else round(summary.average_risk, 2)
 
 
 def _explain(best: RouteSummary, runner_up: RouteSummary) -> tuple[Criterion, str]:
-    b, r = _rank_key(best), _rank_key(runner_up)
-    if b[0] != r[0]:
-        return Criterion.SEVERE_MILES, (
-            f"Fewest Severe miles: {b[0]:.1f} vs {r[0]:.1f} on the next best route."
-        )
-    if b[1] != r[1]:
+    other = f"on route {runner_up.route_id}, the next best"
+    b_severe, r_severe = round(best.severe_mi, 1), round(runner_up.severe_mi, 1)
+    b_high, r_high = round(best.high_mi, 1), round(runner_up.high_mi, 1)
+    b_avg, r_avg = _average(best), _average(runner_up)
+    if b_severe != r_severe:
+        return Criterion.SEVERE_MILES, f"Fewest Severe miles: {b_severe:.1f} vs {r_severe:.1f} {other}."
+    if b_high != r_high:
         return Criterion.HIGH_MILES, (
-            f"Same Severe miles, fewest High miles: {b[1]:.1f} vs {r[1]:.1f} on the next best route."
+            f"Same Severe miles, fewest High miles: {b_high:.1f} vs {r_high:.1f} {other}."
         )
-    if b[2] != r[2]:
+    if abs(b_avg - r_avg) > AVERAGE_RISK_TOLERANCE + _EPSILON:
         return Criterion.AVERAGE_RISK, (
-            f"Same Severe and High miles, lowest average risk: "
-            f"{b[2]:.2f} vs {r[2]:.2f} on the next best route."
+            f"Same Severe and High miles, lowest average risk: {b_avg:.2f} vs {r_avg:.2f} {other}."
         )
-    if b[3] != r[3]:
+    if round(best.duration_s) != round(runner_up.duration_s):
         return Criterion.DURATION, (
-            f"Same weather risk, shortest travel time: "
-            f"{_format_duration(b[3])} vs {_format_duration(r[3])} on the next best route."
+            f"Similar weather risk (average risk within {AVERAGE_RISK_TOLERANCE}), shortest travel time: "
+            f"{_format_duration(best.duration_s)} vs {_format_duration(runner_up.duration_s)} {other}."
         )
     return Criterion.TIE, "All routes tie on every criterion; this is the provider's first choice."
+
+
+def _cost_of_choosing(best: RouteSummary, routes: list[RouteSummary]) -> str:
+    """What the recommended route costs in time, when another route is faster."""
+    fastest = min(routes, key=lambda s: s.duration_s)
+    extra = best.duration_s - fastest.duration_s
+    if extra < 60:
+        return ""
+    return f"It takes {_format_duration(extra)} longer than route {fastest.route_id}, the fastest."
 
 
 def _format_duration(seconds: float) -> str:

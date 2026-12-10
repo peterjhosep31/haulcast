@@ -139,3 +139,66 @@ class RecommendTests(TestCase):
         a = summarize_route("A", route([S, L], step_mi=10.00001), 9000)
         b = summarize_route("B", route([S, L], step_mi=10.0), 1000)
         self.assertEqual(recommend([a, b]).criterion, Criterion.DURATION)
+
+
+class AverageRiskToleranceTests(TestCase):
+    def test_a_hundredth_of_risk_does_not_beat_hours_of_driving(self):
+        # Seattle -> Missoula: 0.09 vs 0.10 average risk, 7.3 h vs 10.6 h.
+        fast = summarize_route("A", route([L] * 90 + [M] * 10, step_mi=5), 7.3 * 3600)
+        slow = summarize_route("C", route([L] * 91 + [M] * 9, step_mi=5), 10.6 * 3600)
+        self.assertLess(slow.average_risk, fast.average_risk)
+        result = recommend([slow, fast])
+        self.assertEqual(result.route_id, "A")
+        self.assertEqual(result.criterion, Criterion.DURATION)
+        self.assertEqual(result.ranking, ["A", "C"])
+
+    def test_a_difference_over_the_margin_still_decides(self):
+        careful = summary("A", [L, L, L, L], duration_s=36000)
+        risky = summary("B", [M, M, M, L], duration_s=3600)  # average 0.67
+        result = recommend([risky, careful])
+        self.assertEqual(result.route_id, "A")
+        self.assertEqual(result.criterion, Criterion.AVERAGE_RISK)
+
+    def test_the_margin_is_inclusive(self):
+        a = summarize_route("A", route([L] * 20 + [M], step_mi=1), 7200)  # 0.05
+        b = summarize_route("B", route([L] * 21, step_mi=1), 3600)
+        self.assertAlmostEqual(a.average_risk, 0.05)
+        self.assertEqual(recommend([a, b]).route_id, "B")
+
+    def test_severe_and_high_miles_ignore_the_margin(self):
+        careful = summary("A", [L, L, L, L], duration_s=36000)
+        high = summary("B", [L, H, L, L], duration_s=3600)  # a little High, much faster
+        self.assertEqual(recommend([high, careful]).route_id, "A")
+        self.assertEqual(recommend([high, careful]).criterion, Criterion.HIGH_MILES)
+
+    def test_a_route_without_forecast_loses_to_one_with_it(self):
+        unknown = summary("A", [None, None], duration_s=3600)
+        known = summary("B", [L, L], duration_s=9000)
+        self.assertEqual(recommend([unknown, known]).route_id, "B")
+
+    def test_ranking_follows_the_same_rules(self):
+        a = summary("A", [L, S, L], duration_s=100)
+        b = summary("B", [L, L, L], duration_s=9000)
+        c = summary("C", [L, L, L], duration_s=5000)
+        self.assertEqual(recommend([a, b, c]).ranking, ["C", "B", "A"])
+
+
+class ReasonTests(TestCase):
+    def test_it_names_the_route_it_beat(self):
+        result = recommend([summary("A", [S, L]), summary("B", [L, L])])
+        self.assertIn("on route A, the next best", result.reason)
+
+    def test_it_says_what_the_safer_route_costs(self):
+        fast = summary("A", [L, H, L], duration_s=7200)
+        safe = summary("B", [L, L, L], duration_s=14400)
+        result = recommend([fast, safe])
+        self.assertEqual(result.route_id, "B")
+        self.assertTrue(result.reason.endswith("It takes 2 h 00 min longer than route A, the fastest."))
+
+    def test_it_says_nothing_about_cost_when_the_route_is_the_fastest(self):
+        result = recommend([summary("A", [L, L], duration_s=3600), summary("B", [L, L], duration_s=7200)])
+        self.assertNotIn("longer", result.reason)
+
+    def test_a_cost_under_a_minute_is_not_mentioned(self):
+        result = recommend([summary("A", [L, H], duration_s=3600), summary("B", [L, L], duration_s=3630)])
+        self.assertNotIn("longer", result.reason)
