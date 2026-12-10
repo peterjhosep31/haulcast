@@ -405,6 +405,61 @@ class TomTomRoutesTests(TestCase):
 
         self.assertEqual([round(r.distance_mi) for r in routes], [800, 900])
 
+    def test_detours_ask_not_to_reuse_roads(self):
+        self.client(
+            [tt_route(800, 40_000, STRAIGHT)],
+            forced=[tt_route(850, 42_000, STRAIGHT), tt_route(900, 44_000, STRAIGHT)],
+        ).routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+
+        main, *detours = self.requests
+        self.assertNotIn("avoid", main.url.params)
+        self.assertEqual({d.url.params["avoid"] for d in detours}, {"alreadyUsedRoads"})
+
+    def test_a_detour_that_drives_to_a_dead_end_and_back_is_dropped_and_retried_nearer(self):
+        out = [(32.0 + m / 69.09, -97.0) for m in range(60)]
+        dead_end = tt_route(900, 45_000, [out + out[::-1]])
+        real = tt_route(850, 42_000, STRAIGHT)
+        client = self.client([tt_route(800, 40_000, STRAIGHT)], forced=[dead_end, real])
+        main = client.main_route(DALLAS, DENVER, FUTURE, 40_000)
+        self.requests.clear()
+
+        route = client._detour(1, main, DALLAS, DENVER, FUTURE, 40_000)
+
+        self.assertAlmostEqual(route.distance_mi, 850)
+        vias = [unquote(r.url.path).split("/")[4].split(":")[1] for r in self.requests]
+        self.assertEqual(len(vias), 2)
+        self.assertNotEqual(vias[0], vias[1])  # the second try goes through a nearer point
+
+    def test_a_detour_that_always_backtracks_is_given_up(self):
+        out = [(32.0 + m / 69.09, -97.0) for m in range(60)]
+        dead_end = tt_route(900, 45_000, [out + out[::-1]])
+        client = self.client([tt_route(800, 40_000, STRAIGHT)], forced=[dead_end, dead_end])
+        main = client.main_route(DALLAS, DENVER, FUTURE, 40_000)
+
+        self.assertIsNone(client._detour(1, main, DALLAS, DENVER, FUTURE, 40_000))
+
+    def test_a_point_off_the_road_network_is_retried_nearer_but_a_timeout_is_not(self):
+        statuses = iter([400, 200])
+
+        def handler(request):
+            if unquote(request.url.path).split("/")[4].count(":") == 1:
+                return httpx.Response(200, json={"routes": [tt_route(800, 40_000, STRAIGHT)]})
+            status = next(statuses)
+            return httpx.Response(status, json={"routes": [tt_route(850, 42_000, STRAIGHT)]} if status == 200 else {"error": {}})
+
+        client = TomTomClient(SECRET, client=mock_client(handler), sleep=no_sleep)
+        main = client.main_route(DALLAS, DENVER, FUTURE, 40_000)
+        self.assertAlmostEqual(client._detour(1, main, DALLAS, DENVER, FUTURE, 40_000).distance_mi, 850)
+
+        def slow(request):
+            if unquote(request.url.path).split("/")[4].count(":") == 1:
+                return httpx.Response(200, json={"routes": [tt_route(800, 40_000, STRAIGHT)]})
+            raise httpx.ReadTimeout("slow", request=request)
+
+        slow_client = TomTomClient(SECRET, client=mock_client(slow), sleep=no_sleep)
+        slow_main = slow_client.main_route(DALLAS, DENVER, FUTURE, 40_000)
+        self.assertIsNone(slow_client._detour(1, slow_main, DALLAS, DENVER, FUTURE, 40_000))
+
     def test_failed_detour_is_skipped(self):
         routes = self.client([tt_route(800, 40_000, STRAIGHT)], forced_status=400).routes(
             DALLAS, DENVER, FUTURE, load_lb=40_000

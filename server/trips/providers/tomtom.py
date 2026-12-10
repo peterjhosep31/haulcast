@@ -14,7 +14,7 @@ import httpx
 from django.core.cache import cache as default_cache
 from django.core.cache import caches
 
-from trips.domain.geo import LatLon, offset_midpoint
+from trips.domain.geo import LatLon, backtrack_mi, offset_midpoint
 from trips.domain.truck import STANDARD_TRUCK
 
 from .base import NoRouteFound, Place, PlaceNotFound, ProviderError, ProviderRoute
@@ -28,6 +28,13 @@ M_PER_MI = 1609.344
 # A forced route goes through a point beside the middle of the main route,
 # shifted by this fraction of the straight-line trip length.
 DETOUR_FRACTION = 0.15
+# Where a detour's point goes, tried in order for each side of the main route: a point
+# in empty land is snapped to the nearest road, which can be a dead end that the route
+# drives to and back. Such a detour is dropped and the next, nearer point is tried.
+DETOUR_FRACTIONS = (DETOUR_FRACTION, 0.10)
+# A detour may touch the same road again for this many miles (a ramp, a turn-around);
+# more than that is an excursion to a dead end, not a different route.
+MAX_DETOUR_BACKTRACK_MI = 3.0
 # Routes whose lengths differ by less than this are treated as the same route.
 DUPLICATE_LENGTH_RATIO = 0.01
 # Places do not move: cache geocoding for a day to save TomTom quota.
@@ -217,14 +224,24 @@ class TomTomClient:
         departure: datetime,
         load_lb: float,
     ) -> ProviderRoute | None:
-        via = offset_midpoint(main.points, side * DETOUR_FRACTION)
-        try:
-            found = self._calculate(
-                [origin.latlon, via, destination.latlon], departure, load_lb, 0, DETOUR_TIMEOUT_S
-            )
-        except ProviderError:
-            return None  # Best effort: a detour point off the road network is not an error.
-        return found[0] if found else None
+        for fraction in DETOUR_FRACTIONS:
+            via = offset_midpoint(main.points, side * fraction)
+            try:
+                found = self._calculate(
+                    [origin.latlon, via, destination.latlon],
+                    departure,
+                    load_lb,
+                    0,
+                    DETOUR_TIMEOUT_S,
+                    avoid_reused_roads=True,
+                )
+            except NoRouteFound:
+                continue  # The point is off the road network: a nearer one may work.
+            except ProviderError:
+                return None  # Best effort: a detour that cannot be had is not an error.
+            if found and backtrack_mi(found[0].points) <= MAX_DETOUR_BACKTRACK_MI:
+                return found[0]
+        return None
 
     def _calculate(
         self,
@@ -233,6 +250,7 @@ class TomTomClient:
         load_lb: float,
         max_alternatives: int,
         timeout: float,
+        avoid_reused_roads: bool = False,
     ) -> list[ProviderRoute]:
         path = ":".join(f"{lat:.6f},{lon:.6f}" for lat, lon in locations)
         params = {
@@ -247,6 +265,9 @@ class TomTomClient:
             "departAt": _depart_at(departure),
             "instructionsType": "coded",
         }
+        if avoid_reused_roads:
+            # Through a point, TomTom would otherwise drive out to it and back on the same road.
+            params["avoid"] = "alreadyUsedRoads"
         cache_key = _route_cache_key(path, params)
         cached = self._route_cache.get(cache_key)
         if cached is not None:

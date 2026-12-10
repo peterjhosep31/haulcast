@@ -1,7 +1,7 @@
 """Small geometry helpers for route polylines, in miles."""
 
 from bisect import bisect_right
-from math import asin, cos, hypot, radians, sin, sqrt
+from math import asin, cos, floor, hypot, radians, sin, sqrt
 
 LatLon = tuple[float, float]
 
@@ -109,3 +109,27 @@ def offset_midpoint(points: list[LatLon], fraction: float) -> LatLon:
     shift = fraction * length
     normal_x, normal_y = -dy / length, dx / length
     return (mid_lat + normal_y * shift, mid_lon + normal_x * shift / k)
+
+
+def backtrack_mi(points: list[LatLon], cell_deg: float = 0.01, min_gap_mi: float = 5.0) -> float:
+    """Miles of the route that go back over ground it already covered.
+
+    A route forced through a point off the road network goes to the nearest
+    road, along it to the dead end and back: out and back over the same
+    miles. Crossing a road once, or a few hairpins, covers little ground twice;
+    an excursion covers it all.
+
+    The ground is cut into cells of about 0.7 mi. A segment counts when its
+    cell was already visited at least `min_gap_mi` earlier along the route.
+    """
+    cumulative = cumulative_mi(points)
+    first_visit: dict[tuple[int, int], float] = {}
+    repeated = 0.0
+    for index, (lat, lon) in enumerate(points):
+        cell = (floor(lat / cell_deg), floor(lon / cell_deg))
+        earlier = first_visit.get(cell)
+        if earlier is None:
+            first_visit[cell] = cumulative[index]
+        elif index > 0 and cumulative[index] - earlier >= min_gap_mi:
+            repeated += cumulative[index] - cumulative[index - 1]
+    return repeated
