@@ -1,4 +1,5 @@
 export const MIN_QUERY_CHARS = 2
+import { t } from '../i18n'
 
 /** What is sent to the server: the text with its spaces collapsed. */
 export function normalizeQuery(text: string): string {
@@ -22,7 +23,9 @@ export function moveActive(active: number, count: number, delta: 1 | -1): number
 
 /** What a screen reader hears when the list changes. */
 export function suggestionsAnnouncement(count: number, loading: boolean): string {
-  if (loading) return 'Searching…'
-  if (count === 0) return 'No cities found.'
-  return `${count} ${count === 1 ? 'suggestion' : 'suggestions'} available. Use the up and down arrows to choose.`
+  if (loading) return t('Searching…')
+  if (count === 0) return t('No cities found.')
+  return count === 1
+    ? t('1 suggestion available. Use the up and down arrows to choose.')
+    : t('{count} suggestions available. Use the up and down arrows to choose.', { count })
 }

@@ -1,6 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { readFileSync } from 'node:fs'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vitest/config'
 
 // The security headers of the deployed site (vercel.json), so `vite preview` serves the
 // build under the same Content-Security-Policy and a violation shows up before deploying.
@@ -18,6 +18,8 @@ export default defineConfig({
   optimizeDeps: { exclude: ['maplibre-gl'] },
   // The map library alone is over 500 KB; it is loaded after the form, not with it.
   build: { chunkSizeWarningLimit: 1300 },
+  // The tests run in English, whatever language the machine that runs them uses.
+  test: { setupFiles: ['./src/test/english.ts'] },
   preview: { headers: deployedHeaders },
   server: {
     port: 5180,

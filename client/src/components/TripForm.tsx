@@ -6,6 +6,7 @@ import { PlaceInput } from './PlaceInput'
 import { EMPTY_TRUCK_LB, LEGAL_GROSS_LB, MAX_LOAD_LB, grossWeight } from '../lib/truck'
 import { INTERVALS, validate, type FormErrors, type FormValues } from '../lib/validation'
 import type { IntervalMi, Pins, PlaceField, PlaceSuggestion, TripRequest } from '../types/trip'
+import { t } from '../i18n'
 
 /** What the map can do to the form: set one end of the trip from a click. */
 export interface TripFormHandle {
@@ -45,9 +46,9 @@ function serverFieldErrors(error: ApiError | null): FormErrors {
   const errors: FormErrors = {}
   if (!error) return errors
   for (const [name, messages] of Object.entries(error.fields ?? {})) {
-    if (isField(name) && messages[0]) errors[name] = messages[0]
+    if (isField(name) && messages[0]) errors[name] = t(messages[0])
   }
-  if (error.field && isField(error.field)) errors[error.field] = error.message
+  if (error.field && isField(error.field)) errors[error.field] = t(error.message)
   return errors
 }
 
@@ -79,7 +80,7 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
     if (!editedFields.has(name) && !errors[name as keyof FormValues]) errors[name as keyof FormValues] = message
   }
   const hasFieldError = Object.keys(fromServer).length > 0
-  const generalError = serverError && !hasFieldError ? serverError.message : null
+  const generalError = serverError && !hasFieldError ? t(serverError.message) : null
 
   function update<K extends keyof FormValues>(name: K, value: FormValues[K]) {
     setValues((previous) => ({ ...previous, [name]: value }))
@@ -133,35 +134,35 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
 
   return (
     <form ref={formRef} className="form" onSubmit={handleSubmit} noValidate>
-      <Field id="origin" label="Origin" error={errors.origin}>
+      <Field id="origin" label={t('Origin')} error={errors.origin}>
         <div className="place-row">
           <PlaceInput
             id="origin"
             value={values.origin}
             picked={picked.origin}
-            placeholder="Start typing a city (e.g. Dallas)"
+            placeholder={t('Start typing a city (e.g. Dallas)')}
             invalid={!!errors.origin}
             describedBy={errors.origin ? 'origin-error' : undefined}
             onChange={(text) => onPlaceText('origin', text)}
             onPick={(place) => onPlacePick('origin', place)}
           />
-          <MapPinButton field="origin" label="origin" active={picking === 'origin'} onPick={() => onPickOnMap('origin')} />
+          <MapPinButton field="origin" active={picking === 'origin'} onPick={() => onPickOnMap('origin')} />
         </div>
       </Field>
 
-      <Field id="destination" label="Destination" error={errors.destination}>
+      <Field id="destination" label={t('Destination')} error={errors.destination}>
         <div className="place-row">
           <PlaceInput
             id="destination"
             value={values.destination}
             picked={picked.destination}
-            placeholder="Start typing a city (e.g. Denver)"
+            placeholder={t('Start typing a city (e.g. Denver)')}
             invalid={!!errors.destination}
             describedBy={errors.destination ? 'destination-error' : undefined}
             onChange={(text) => onPlaceText('destination', text)}
             onPick={(place) => onPlacePick('destination', place)}
           />
-          <MapPinButton field="destination" label="destination" active={picking === 'destination'} onPick={() => onPickOnMap('destination')} />
+          <MapPinButton field="destination" active={picking === 'destination'} onPick={() => onPickOnMap('destination')} />
         </div>
       </Field>
 
@@ -170,14 +171,14 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
         className="map-pick"
         onClick={() => onPickOnMap('origin', true)}
       >
-        <PinIcon /> Choose A and B on the map
+        <PinIcon /> {t('Choose A and B on the map')}
       </button>
 
       <Field
         id="departure"
-        label="Departure"
+        label={t('Departure')}
         error={errors.departure}
-        hint={`Your time zone (${zone}). The forecast is read for the time the truck reaches each point.`}
+        hint={t('Your time zone ({zone}). The forecast is read for the time the truck reaches each point.', { zone })}
       >
         <input
           id="departure"
@@ -191,7 +192,7 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
       </Field>
 
       <div className="form__row">
-        <Field id="load_lb" label="Load (lb)" error={errors.load_lb}>
+        <Field id="load_lb" label={t('Load (lb)')} error={errors.load_lb}>
           <input
             id="load_lb"
             name="load_lb"
@@ -207,7 +208,7 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
           />
         </Field>
 
-        <Field id="interval_mi" label="Weather point every">
+        <Field id="interval_mi" label={t('Weather point every')}>
           <select
             id="interval_mi"
             name="interval_mi"
@@ -216,7 +217,7 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
           >
             {INTERVALS.map((miles) => (
               <option key={miles} value={miles}>
-                {miles} miles
+                {t('{miles} miles', { miles })}
               </option>
             ))}
           </select>
@@ -226,8 +227,16 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
       {hasLoad && (
         <p id="load_lb-hint" className={overweight ? 'notice notice--warning' : 'hint'}>
           {overweight
-            ? `Gross weight ${formatWeight(grossWeight(load))} is over the ${formatWeight(LEGAL_GROSS_LB)} legal limit (max load ${formatWeight(LEGAL_GROSS_LB - EMPTY_TRUCK_LB)}). The trip is still planned.`
-            : `Gross weight ${formatWeight(grossWeight(load))} with the empty truck (${formatWeight(EMPTY_TRUCK_LB)}); legal limit ${formatWeight(LEGAL_GROSS_LB)}.`}
+            ? t('Gross weight {gross} is over the {limit} legal limit (max load {max}). The trip is still planned.', {
+                gross: formatWeight(grossWeight(load)),
+                limit: formatWeight(LEGAL_GROSS_LB),
+                max: formatWeight(LEGAL_GROSS_LB - EMPTY_TRUCK_LB),
+              })
+            : t('Gross weight {gross} with the empty truck ({empty}); legal limit {limit}.', {
+                gross: formatWeight(grossWeight(load)),
+                empty: formatWeight(EMPTY_TRUCK_LB),
+                limit: formatWeight(LEGAL_GROSS_LB),
+              })}
         </p>
       )}
 
@@ -238,7 +247,7 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
       )}
 
       <button className="button" type="submit" disabled={loading}>
-        {loading ? 'Planning trip…' : 'Plan trip'}
+        {loading ? t('Planning trip…') : t('Plan trip')}
       </button>
     </form>
   )
@@ -285,25 +294,16 @@ function PinIcon() {
 }
 
 /** Next to a place field: the next click on the map sets that end of the trip. */
-function MapPinButton({
-  field,
-  label,
-  active,
-  onPick,
-}: {
-  field: PlaceField
-  label: string
-  active: boolean
-  onPick: () => void
-}) {
+function MapPinButton({ field, active, onPick }: { field: PlaceField; active: boolean; onPick: () => void }) {
+  const text = field === 'origin' ? t('Pick the origin on the map') : t('Pick the destination on the map')
   return (
     <button
       type="button"
       className="pin-button"
       data-field={field}
       aria-pressed={active}
-      aria-label={`Pick the ${label} on the map`}
-      title={`Pick the ${label} on the map`}
+      aria-label={text}
+      title={text}
       onClick={onPick}
     >
       <PinIcon />

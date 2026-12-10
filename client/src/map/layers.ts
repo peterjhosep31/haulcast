@@ -1,6 +1,7 @@
 import type { LayerProps } from '@vis.gl/react-maplibre'
 import type { ExpressionSpecification } from 'maplibre-gl'
 import { DOT_OUTLINE, HEAT_OPACITY, HEAT_STOPS, HEAT_UNKNOWN_OPACITY, NO_FORECAST, RISK_LEVELS } from '../lib/risk'
+import type { Theme } from '../lib/theme'
 import type { CheckpointRef } from '../types/trip'
 import { nearProperty } from './geojson'
 
@@ -39,7 +40,14 @@ const selected = (routeId: string, property: string) => expression(['==', ['get'
 
 const lineLayout = { 'line-cap': 'round', 'line-join': 'round' } as const
 
-export function routeLayers(selectedId: string): LayerProps[] {
+/** The route's line and the casing around it: dark on the light map, light on the dark one. */
+const LINE_COLORS = {
+  light: { line: '#2f3b48', casing: '#ffffff', other: '#a3adb8' },
+  dark: { line: '#f1f5f8', casing: '#0f1419', other: '#6f7d89' },
+} as const
+
+export function routeLayers(selectedId: string, theme: Theme = 'light'): LayerProps[] {
+  const colors = LINE_COLORS[theme]
   return [
     {
       id: 'routes-other',
@@ -48,7 +56,7 @@ export function routeLayers(selectedId: string): LayerProps[] {
       filter: notSelected(selectedId, 'id'),
       layout: lineLayout,
       paint: {
-        'line-color': '#a3adb8',
+        'line-color': colors.other,
         'line-width': expression(['interpolate', ['linear'], ['zoom'], 3, 1.2, 9, 3]),
         'line-opacity': 0.6,
       },
@@ -68,7 +76,7 @@ export function routeLayers(selectedId: string): LayerProps[] {
       filter: selected(selectedId, 'id'),
       layout: lineLayout,
       paint: {
-        'line-color': '#ffffff',
+        'line-color': colors.casing,
         'line-width': expression(['interpolate', ['linear'], ['zoom'], 3, 5, 9, 10]),
         'line-opacity': 0.95,
       },
@@ -80,7 +88,7 @@ export function routeLayers(selectedId: string): LayerProps[] {
       filter: selected(selectedId, 'id'),
       layout: lineLayout,
       paint: {
-        'line-color': '#2f3b48',
+        'line-color': colors.line,
         'line-width': expression(['interpolate', ['linear'], ['zoom'], 3, 3, 9, 6]),
       },
     },
@@ -88,7 +96,8 @@ export function routeLayers(selectedId: string): LayerProps[] {
 }
 
 /** The first route, alone on the map until the plan arrives: the same look as the selected route. */
-export function previewLayers(): LayerProps[] {
+export function previewLayers(theme: Theme = 'light'): LayerProps[] {
+  const colors = LINE_COLORS[theme]
   return [
     {
       id: 'preview-casing',
@@ -96,7 +105,7 @@ export function previewLayers(): LayerProps[] {
       source: PREVIEW_SOURCE,
       layout: lineLayout,
       paint: {
-        'line-color': '#ffffff',
+        'line-color': colors.casing,
         'line-width': expression(['interpolate', ['linear'], ['zoom'], 3, 5, 9, 10]),
         'line-opacity': 0.95,
       },
@@ -107,7 +116,7 @@ export function previewLayers(): LayerProps[] {
       source: PREVIEW_SOURCE,
       layout: lineLayout,
       paint: {
-        'line-color': '#2f3b48',
+        'line-color': colors.line,
         'line-width': expression(['interpolate', ['linear'], ['zoom'], 3, 3, 9, 6]),
       },
     },

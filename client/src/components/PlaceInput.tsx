@@ -2,6 +2,7 @@ import { useId, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { usePlaceSuggestions } from '../hooks/usePlaceSuggestions'
 import { canSuggest, moveActive, suggestionsAnnouncement } from '../lib/suggestions'
 import type { PlaceSuggestion } from '../types/trip'
+import { t } from '../i18n'
 
 interface Props {
   id: string
@@ -93,7 +94,7 @@ export function PlaceInput({ id, value, placeholder, picked, invalid, describedB
 
       {expanded && (
         // Buttons and options keep the focus in the input: the mouse must not move it.
-        <ul id={listId} className="suggest__list" role="listbox" aria-label="Suggested cities" onMouseDown={(event) => event.preventDefault()}>
+        <ul id={listId} className="suggest__list" role="listbox" aria-label={t('Suggested cities')} onMouseDown={(event) => event.preventDefault()}>
           {items.map((place, index) => (
             <li
               key={`${place.label}-${place.lat}`}
@@ -112,7 +113,7 @@ export function PlaceInput({ id, value, placeholder, picked, invalid, describedB
 
       {showing && items.length === 0 && !loading && (
         <p className="suggest__note">
-          {failed ? 'Suggestions are not available now. You can type the whole place.' : 'No cities found. Check the spelling.'}
+          {failed ? t('Suggestions are not available now. You can type the whole place.') : t('No cities found. Check the spelling.')}
         </p>
       )}
 

@@ -3,6 +3,7 @@ import { RISK_LEVELS } from '../lib/risk'
 import { compareToBest } from '../lib/routes'
 import type { Route } from '../types/trip'
 import { RiskBadge } from './RiskBadge'
+import { t } from '../i18n'
 
 const UNKNOWN_COLOR = '#c4cbd1'
 const ALWAYS_LISTED = new Set(['high', 'severe'])
@@ -28,11 +29,11 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
   const segments = [
     ...RISK_LEVELS.map((level) => ({
       key: level.key,
-      label: level.label,
+      label: t(level.label),
       color: level.color,
       miles: summary.miles_by_level[level.key],
     })),
-    { key: 'unknown', label: 'No forecast', color: UNKNOWN_COLOR, miles: summary.unknown_mi },
+    { key: 'unknown', label: t('No forecast'), color: UNKNOWN_COLOR, miles: summary.unknown_mi },
   ]
   const total = segments.reduce((sum, segment) => sum + segment.miles, 0)
   const listed = segments.filter((segment) => segment.miles > 0 || ALWAYS_LISTED.has(segment.key))
@@ -42,7 +43,7 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
     .join(', ')
 
   let comparison: string | null = null
-  if (excluded) comparison = 'Left out of the recommendation: it crosses No Travel conditions.'
+  if (excluded) comparison = t('Left out of the recommendation: it crosses No Travel conditions.')
   else if (best && !recommended) comparison = compareToBest(route, best)
 
   return (
@@ -52,10 +53,10 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
           <span className="tag-letter" aria-hidden="true">
             {route.id}
           </span>
-          Route {route.id}
+          {t('Route {id}', { id: route.id })}
         </button>
-        {recommended && <span className="pill pill--best">Recommended</span>}
-        {route.forced && <span className="pill">Detour</span>}
+        {recommended && <span className="pill pill--best">{t('Recommended')}</span>}
+        {route.forced && <span className="pill">{t('Detour')}</span>}
       </header>
 
       <p className="card__stats">
@@ -63,15 +64,18 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
       </p>
       {route.rests.length > 0 && (
         <p className="card__rests">
-          {formatDuration(route.driving_s)} driving + {formatDuration(route.required_rest_s)} rest
+          {t('{driving} driving + {rest} rest', {
+            driving: formatDuration(route.driving_s),
+            rest: formatDuration(route.required_rest_s),
+          })}
         </p>
       )}
-      <p className="card__arrival">Arrives {formatDateTime(route.arrival)}</p>
+      <p className="card__arrival">{t('Arrives {time}', { time: formatDateTime(route.arrival) })}</p>
 
       <div
         className="bar"
         role="img"
-        aria-label={`Miles by risk level: ${barDescription || 'no forecast data'}`}
+        aria-label={t('Miles by risk level: {description}', { description: barDescription || t('no forecast data') })}
       >
         {segments
           .filter((segment) => segment.miles > 0)
@@ -101,11 +105,11 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
 
       <p className="card__risk">
         <span>
-          Average risk{' '}
-          <strong>{summary.average_risk === null ? 'unknown' : `${summary.average_risk.toFixed(2)} / 3`}</strong>
+          {t('Average risk')}{' '}
+          <strong>{summary.average_risk === null ? t('unknown') : `${summary.average_risk.toFixed(2)} / 3`}</strong>
         </span>
         <span>
-          Worst <RiskBadge level={summary.max_level} />
+          {t('Worst')} <RiskBadge level={summary.max_level} />
         </span>
       </p>
 
@@ -120,7 +124,7 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
             onViewCheckpoints()
           }}
         >
-          View checkpoints on the map
+          {t('View checkpoints on the map')}
         </button>
       )}
     </article>

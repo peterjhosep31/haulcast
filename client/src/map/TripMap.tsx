@@ -1,5 +1,5 @@
 import { Layer, Map, Marker, Popup, Source, type MapLayerMouseEvent, type MapRef } from '@vis.gl/react-maplibre'
-import { setWorkerUrl, type StyleSpecification } from 'maplibre-gl'
+import { setWorkerUrl } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -7,6 +7,7 @@ import { HeatmapStatus } from '../components/HeatmapStatus'
 import { PickBanner } from '../components/PickBanner'
 import { RiskLegend } from '../components/RiskLegend'
 import { TimeSlider } from '../components/TimeSlider'
+import { useBaseStyle } from '../hooks/useBaseStyle'
 import { useForecastClock } from '../hooks/useForecastClock'
 import type { useHeatmap } from '../hooks/useHeatmap'
 import type { MapPicker } from '../hooks/useMapPicker'
@@ -18,6 +19,7 @@ import { conditionsAt, nearestCell } from '../lib/heatmapWeather'
 import { routeById } from '../lib/routes'
 import { checkpointNear } from '../lib/sector'
 import { truckAt } from '../lib/truckPosition'
+import type { Theme } from '../lib/theme'
 import type { CheckpointRef, HeatmapCell, Pins, TripPlan, TripPreview } from '../types/trip'
 import { CheckpointPopup } from './CheckpointPopup'
 import {
@@ -47,19 +49,12 @@ import {
   previewLayers,
   routeLayers,
 } from './layers'
+import { t } from '../i18n'
 
 // MapLibre finds its web worker relative to its own file, which a bundler moves:
 // point it at the copy Vite emits, in development and in the build alike.
 setWorkerUrl(workerUrl)
 
-// A light, keyless base map: it stays quiet so the risk colours are what stand out.
-const MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron'
-/** Used when the base map cannot be downloaded: routes and risk still show on a plain background. */
-const PLAIN_STYLE: StyleSpecification = {
-  version: 8,
-  sources: {},
-  layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e6eaed' } }],
-}
 const INITIAL_VIEW = { longitude: -98, latitude: 39, zoom: 3 }
 
 interface Props {
@@ -76,6 +71,7 @@ interface Props {
   picker: MapPicker
   /** The places the form has picked, marked A and B. */
   pins: Pins
+  theme: Theme
 }
 
 /** Clicks on our own HTML on top of the map (tags, popup) must not count as map clicks. */
@@ -124,6 +120,7 @@ export default function TripMap({
   onOpenCheckpoint,
   picker,
   pins,
+  theme,
 }: Props) {
   const mapRef = useRef<MapRef>(null)
   const [ready, setReady] = useState(false)
@@ -135,6 +132,7 @@ export default function TripMap({
   const [hover, setHover] = useState<{ ref: CheckpointRef; cell: HeatmapCell | null } | null>(null)
   const tipRef = useRef<HTMLDivElement>(null)
   const clock = useForecastClock(plan)
+  const baseStyle = useBaseStyle(theme, baseMapFailed)
 
   const routes = plan?.routes
   const routesData = useMemo(() => (routes ? routesGeoJson(routes) : null), [routes])
@@ -156,9 +154,9 @@ export default function TripMap({
   const truckCell = useMemo(() => (truck ? nearestCell(heatmap.cells, truck.position) : null), [truck, heatmap.cells])
   const truckWeather = truckCell ? conditionsAt(truckCell, clock.hour) : null
   const weatherLoading = heatmap.status === 'loading' || heatmap.status === 'waiting'
-  const lines = useMemo(() => (selectedId ? routeLayers(selectedId) : []), [selectedId])
+  const lines = useMemo(() => (selectedId ? routeLayers(selectedId, theme) : []), [selectedId, theme])
   const dots = useMemo(() => (selectedId ? checkpointLayers(selectedId, open) : []), [selectedId, open])
-  const previewLines = useMemo(() => previewLayers(), [])
+  const previewLines = useMemo(() => previewLayers(theme), [theme])
 
   // Frame the whole trip when a new plan arrives (choosing a route does not move the view),
   // and the first route as soon as it arrives.
@@ -247,7 +245,7 @@ export default function TripMap({
       <Map
         ref={mapRef}
         initialViewState={INITIAL_VIEW}
-        mapStyle={baseMapFailed ? PLAIN_STYLE : MAP_STYLE}
+        mapStyle={baseStyle}
         interactiveLayerIds={plan && !picker.target ? INTERACTIVE_LAYERS : []}
         cursor={picker.target ? 'crosshair' : pointer ? 'pointer' : ''}
         onLoad={(event) => {
@@ -311,7 +309,7 @@ export default function TripMap({
                   <button
                     type="button"
                     className={`route-tag${route.id === selectedId ? ' route-tag--selected' : ''}`}
-                    aria-label={`Show route ${route.id}`}
+                    aria-label={t('Show route {id}', { id: route.id })}
                     aria-pressed={route.id === selectedId}
                     onClick={() => {
                       onSelectRoute(route.id)
@@ -331,7 +329,7 @@ export default function TripMap({
             {hasHeatmap && truck && selectedRoute && (
               <TruckMarker
                 position={truck.position}
-                label={`Truck on route ${selectedRoute.id} at the time shown on the slider`}
+                label={t('Truck on route {id} at the time shown on the slider', { id: selectedRoute.id })}
               />
             )}
 
@@ -378,7 +376,7 @@ export default function TripMap({
       <RiskLegend />
       {baseMapFailed && (
         <p className="map__note" role="status">
-          The base map could not be loaded, so routes are drawn on a plain background.
+          {t('The base map could not be loaded, so routes are drawn on a plain background.')}
         </p>
       )}
       {plan && hasHeatmap && (

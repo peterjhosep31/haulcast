@@ -2,6 +2,7 @@ import { CheckpointWeather } from '../components/CheckpointWeather'
 import { RiskBadge } from '../components/RiskBadge'
 import { formatDateTime, formatMiles } from '../lib/format'
 import type { Checkpoint } from '../types/trip'
+import { t } from '../i18n'
 
 interface Props {
   routeId: string
@@ -18,9 +19,9 @@ export function CheckpointPopup({ routeId, checkpoint, loadLb, position, count, 
   return (
     <div className="popup">
       <p className="popup__title">
-        Route {routeId} · {formatMiles(checkpoint.mile)}
+        {t('Route {id}', { id: routeId })} · {formatMiles(checkpoint.mile)}
       </p>
-      <p className="popup__eta">Arrives {formatDateTime(checkpoint.eta)}</p>
+      <p className="popup__eta">{t('Arrives {time}', { time: formatDateTime(checkpoint.eta) })}</p>
       <p className="popup__level">
         <RiskBadge level={checkpoint.level} />
       </p>
@@ -30,13 +31,13 @@ export function CheckpointPopup({ routeId, checkpoint, loadLb, position, count, 
       <div className="popup__steps">
         {/* aria-disabled, not disabled: the button keeps the keyboard focus at the end of the route. */}
         <button type="button" aria-disabled={position <= 0} onClick={() => position > 0 && onStep(-1)}>
-          Previous
+          {t('Previous')}
         </button>
         <span aria-live="polite">
-          {position + 1} of {count}
+          {t('{position} of {count}', { position: position + 1, count })}
         </span>
         <button type="button" aria-disabled={position >= count - 1} onClick={() => position < count - 1 && onStep(1)}>
-          Next
+          {t('Next')}
         </button>
       </div>
     </div>

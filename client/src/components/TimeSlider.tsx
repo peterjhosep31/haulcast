@@ -4,6 +4,7 @@ import { hourLabel, hourTimeMs, lastHour, tripWindow } from '../lib/forecast'
 import type { TruckState } from '../lib/truckPosition'
 import type { Conditions, Route, TripPlan } from '../types/trip'
 import { CheckpointWeatherLine } from './CheckpointWeather'
+import { t } from '../i18n'
 
 interface Props {
   plan: TripPlan
@@ -25,13 +26,22 @@ interface Props {
 
 function truckText(route: Route | undefined, truck: TruckState | null): string | null {
   if (!route || !truck) return null
-  if (truck.status === 'before') return `Truck on route ${route.id}: not departed yet`
-  if (truck.status === 'arrived') return `Truck on route ${route.id}: arrived`
+  if (truck.status === 'before') return t('Truck on route {id}: not departed yet', { id: route.id })
+  if (truck.status === 'arrived') return t('Truck on route {id}: arrived', { id: route.id })
   if (truck.status === 'resting') {
-    const rest = truck.rest?.kind === 'off_duty' ? '10-hour rest' : '30-minute break'
-    return `Truck on route ${route.id}: ${rest} at mile ${Math.round(truck.mile)} of ${Math.round(truck.totalMiles)}`
+    const rest = truck.rest?.kind === 'off_duty' ? t('10-hour rest') : t('30-minute break')
+    return t('Truck on route {id}: {rest} at mile {mile} of {total}', {
+      id: route.id,
+      rest,
+      mile: Math.round(truck.mile),
+      total: Math.round(truck.totalMiles),
+    })
   }
-  return `Truck on route ${route.id}: mile ${Math.round(truck.mile)} of ${Math.round(truck.totalMiles)}`
+  return t('Truck on route {id}: mile {mile} of {total}', {
+    id: route.id,
+    mile: Math.round(truck.mile),
+    total: Math.round(truck.totalMiles),
+  })
 }
 
 /** The forecast clock: moves the heatmap through the next 48 hours. */
@@ -56,14 +66,14 @@ export function TimeSlider({
   const status = truckText(route, truck)
 
   return (
-    <div className="slider" role="group" aria-label="Forecast time">
+    <div className="slider" role="group" aria-label={t('Forecast time')}>
       {children}
       <div className="slider__top">
         <button
           type="button"
           className="slider__play"
           onClick={onTogglePlay}
-          aria-label={playing ? 'Pause the forecast' : 'Play the forecast'}
+          aria-label={playing ? t('Pause the forecast') : t('Play the forecast')}
         >
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
             {playing ? <path d="M3 2h4v12H3zM9 2h4v12H9z" /> : <path d="M3 1.5v13l11-6.5z" />}
@@ -85,31 +95,31 @@ export function TimeSlider({
           step={1}
           value={hour}
           onChange={(event) => onChange(Number(event.target.value))}
-          aria-label="Hours from now"
+          aria-label={t('Hours from now')}
           aria-valuetext={`${time}, ${hourLabel(hour)}`}
         />
       </div>
 
       <div className="slider__ticks" aria-hidden="true">
         {ticks.map((tick) => (
-          <span key={tick}>{tick === 0 ? 'now' : `${tick} h`}</span>
+          <span key={tick}>{tick === 0 ? t('now') : `${tick} h`}</span>
         ))}
       </div>
 
       {status && <p className="slider__truck">{status}</p>}
       {truck && (
         <p className="slider__weather">
-          <span className="slider__where">At the truck</span>
+          <span className="slider__where">{t('At the truck')}</span>
           {truckWeather ? (
             <CheckpointWeatherLine conditions={truckWeather} />
           ) : (
-            <span className="slider__none">{weatherLoading ? 'Loading the weather…' : 'No forecast here'}</span>
+            <span className="slider__none">{weatherLoading ? t('Loading the weather…') : t('No forecast here')}</span>
           )}
         </p>
       )}
-      {window && <p className="slider__key">The dark band on the slider is when route {route?.id} is being driven.</p>}
+      {window && <p className="slider__key">{t('The dark band on the slider is when route {id} is being driven.', { id: route?.id ?? '' })}</p>}
       {outsideWindow && (
-        <p className="slider__notice">This trip departs after the 48-hour forecast, so the slider starts at now.</p>
+        <p className="slider__notice">{t('This trip departs after the 48-hour forecast, so the slider starts at now.')}</p>
       )}
     </div>
   )

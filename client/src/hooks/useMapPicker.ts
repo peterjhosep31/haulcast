@@ -4,6 +4,7 @@ import { reversePlace } from '../api/places'
 import { targetAfterPick, refusalMessage, type PickTarget } from '../lib/picking'
 import { inServiceArea, placeAtPoint } from '../lib/places'
 import type { PlaceField, PlaceSuggestion } from '../types/trip'
+import { t } from '../i18n'
 
 /** What the picker fills in: the trip form. */
 export interface PlaceSink {
@@ -55,7 +56,7 @@ export function useMapPicker(sink: RefObject<PlaceSink | null>): MapPicker {
     (lat: number, lon: number) => {
       if (!target || locating) return
       if (!inServiceArea(lat, lon)) {
-        setNote('Pick a point in the US or Canada.')
+        setNote(t('Pick a point in the US or Canada.'))
         return
       }
       const mine = ++lookup.current

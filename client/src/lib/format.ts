@@ -1,11 +1,11 @@
-const NUMBER = new Intl.NumberFormat('en-US')
+import { localeOf } from '../i18n'
 
 export function formatMiles(miles: number, digits = 0): string {
-  return `${miles.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })} mi`
+  return `${miles.toLocaleString(localeOf(), { minimumFractionDigits: digits, maximumFractionDigits: digits })} mi`
 }
 
 export function formatWeight(pounds: number): string {
-  return `${NUMBER.format(Math.round(pounds))} lb`
+  return `${new Intl.NumberFormat(localeOf()).format(Math.round(pounds))} lb`
 }
 
 /** "12 h 05 min", or "45 min" under an hour. */
@@ -16,9 +16,9 @@ export function formatDuration(seconds: number): string {
   return hours > 0 ? `${hours} h ${String(minutes).padStart(2, '0')} min` : `${minutes} min`
 }
 
-/** "Thu, Dec 10, 7:00 PM MST", in the viewer's time zone unless one is given. */
+/** "Thu, Dec 10, 7:00 PM MST" (or "jue, 10 dic, 19:00 MST"), in the viewer's time zone unless one is given. */
 export function formatDateTime(iso: string, timeZone?: string): string {
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(localeOf(), {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
@@ -30,7 +30,7 @@ export function formatDateTime(iso: string, timeZone?: string): string {
 }
 
 export function formatTime(iso: string, timeZone?: string): string {
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(localeOf(), {
     hour: 'numeric',
     minute: '2-digit',
     timeZone,
@@ -39,7 +39,7 @@ export function formatTime(iso: string, timeZone?: string): string {
 
 /** Short zone name of the viewer, e.g. "MST". */
 export function localZoneName(now = new Date()): string {
-  const part = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
+  const part = new Intl.DateTimeFormat(localeOf(), { timeZoneName: 'short' })
     .formatToParts(now)
     .find((p) => p.type === 'timeZoneName')
   return part?.value ?? ''

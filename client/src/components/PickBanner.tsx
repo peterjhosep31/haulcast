@@ -1,5 +1,6 @@
 import type { MapPicker } from '../hooks/useMapPicker'
 import { FIELD_LETTER, pickInstruction } from '../lib/picking'
+import { t } from '../i18n'
 
 /** Over the map while a trip's end is being picked: which point to click, and a way out. */
 export function PickBanner({ picker }: { picker: MapPicker }) {
@@ -11,11 +12,11 @@ export function PickBanner({ picker }: { picker: MapPicker }) {
         {FIELD_LETTER[target.field]}
       </span>
       <div className="pick-banner__text">
-        <p>{locating ? 'Finding the nearest town…' : pickInstruction(target)}</p>
+        <p>{locating ? t('Finding the nearest town…') : pickInstruction(target)}</p>
         {note && <p className="pick-banner__note">{note}</p>}
       </div>
       <button type="button" className="pick-banner__cancel" onClick={cancel}>
-        Cancel
+        {t('Cancel')}
       </button>
     </div>
   )

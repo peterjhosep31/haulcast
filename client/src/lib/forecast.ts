@@ -1,4 +1,5 @@
 import type { Route, TripPlan } from '../types/trip'
+import { t } from '../i18n'
 
 export const HOUR_MS = 3_600_000
 
@@ -29,7 +30,7 @@ export function initialHour(plan: TripPlan): { hour: number; outsideWindow: bool
 }
 
 export function hourLabel(hour: number): string {
-  return hour === 0 ? 'now' : `now + ${hour} h`
+  return hour === 0 ? t('now') : t('now + {hour} h', { hour })
 }
 
 /** The stretch of the slider the route's driving time covers, as 0-1 fractions of the track. */

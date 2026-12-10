@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from 'react'
+import { t } from '../i18n'
 
 interface Props {
   children: ReactNode
@@ -20,11 +21,10 @@ export class MapBoundary extends Component<Props, { failed: boolean }> {
     return (
       <div className="map map--loading" role="alert">
         <p className="map__failure">
-          The map could not be loaded. It needs WebGL, which this browser may not have, or the map code failed to
-          download. The routes and their risk are still listed in the panel.
+          {t('The map could not be loaded. It needs WebGL, which this browser may not have, or the map code failed to download. The routes and their risk are still listed in the panel.')}
         </p>
         <button type="button" className="button" onClick={() => window.location.reload()}>
-          Reload
+          {t('Reload')}
         </button>
       </div>
     )

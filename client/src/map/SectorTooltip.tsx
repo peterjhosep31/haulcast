@@ -2,6 +2,7 @@ import { CheckpointWeather, CheckpointWeatherLine } from '../components/Checkpoi
 import { RiskBadge } from '../components/RiskBadge'
 import { formatDateTime, formatMiles } from '../lib/format'
 import type { Checkpoint, Conditions } from '../types/trip'
+import { t } from '../i18n'
 
 interface Props {
   routeId: string
@@ -19,10 +20,10 @@ export function SectorTooltip({ routeId, checkpoint, loadLb, slider }: Props) {
   return (
     <div className="popup">
       <p className="popup__title">
-        Route {routeId} · {formatMiles(checkpoint.mile)}
+        {t('Route {id}', { id: routeId })} · {formatMiles(checkpoint.mile)}
       </p>
 
-      <p className="popup__eta">At {slider.time} (slider)</p>
+      <p className="popup__eta">{t('At {time} (slider)', { time: slider.time })}</p>
       {slider.conditions ? (
         <>
           <p className="popup__level">
@@ -31,14 +32,14 @@ export function SectorTooltip({ routeId, checkpoint, loadLb, slider }: Props) {
           <CheckpointWeather conditions={slider.conditions} loadLb={loadLb} />
         </>
       ) : (
-        <p className="popup__note">{slider.loading ? 'Loading the weather here…' : 'No forecast is available here.'}</p>
+        <p className="popup__note">{slider.loading ? t('Loading the weather here…') : t('No forecast is available here.')}</p>
       )}
 
-      <p className="popup__eta popup__eta--next">Truck passes here {formatDateTime(checkpoint.eta)}</p>
+      <p className="popup__eta popup__eta--next">{t('Truck passes here {time}', { time: formatDateTime(checkpoint.eta) })}</p>
       <p className="popup__line">
         <CheckpointWeatherLine conditions={checkpoint} />
       </p>
-      <p className="popup__note">Click to open.</p>
+      <p className="popup__note">{t('Click to open.')}</p>
     </div>
   )
 }

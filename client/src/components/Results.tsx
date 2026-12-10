@@ -5,6 +5,7 @@ import type { CheckpointRef, Route, TripPlan } from '../types/trip'
 import { Notices } from './Notices'
 import { Recommendation } from './Recommendation'
 import { RouteCard } from './RouteCard'
+import { t } from '../i18n'
 
 interface Props {
   plan: TripPlan
@@ -47,19 +48,19 @@ export function Results({ plan, selectedId, onSelect, onOpenCheckpoint, stale, o
           </h2>
           {onEdit && (
             <button type="button" className="places__edit" onClick={onEdit}>
-              Edit trip
+              {t('Edit trip')}
             </button>
           )}
         </div>
         <p className="places__meta">
-          Departs {formatDateTime(plan.departure)} · load {formatWeight(plan.load_lb)}
+          {t('Departs {time} · load {load}', { time: formatDateTime(plan.departure), load: formatWeight(plan.load_lb) })}
         </p>
       </section>
 
       <Recommendation plan={plan} />
       <Notices plan={plan} busy={stale} onRests={onRests} />
 
-      <section aria-label="Routes">
+      <section aria-label={t('Routes')}>
         <ul className="cards">
           {inRankOrder(plan).map((route) => (
             <li key={route.id}>

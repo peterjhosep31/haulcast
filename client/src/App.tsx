@@ -2,11 +2,15 @@ import { Suspense, lazy, useRef, useState } from 'react'
 import { MapBoundary } from './components/MapBoundary'
 import { PlanStatus } from './components/PlanStatus'
 import { PreviewCard } from './components/PreviewCard'
+import { LangToggle } from './components/LangToggle'
+import { t, useLang } from './i18n'
+import { ThemeToggle } from './components/ThemeToggle'
 import { Results } from './components/Results'
 import { TripForm, type TripFormHandle } from './components/TripForm'
 import { useHeatmap } from './hooks/useHeatmap'
 import { useMapPicker } from './hooks/useMapPicker'
 import { useServerStatus } from './hooks/useServerStatus'
+import { useTheme } from './hooks/useTheme'
 import { useTripPlan } from './hooks/useTripPlan'
 import type { CheckpointRef, Pins, TripPlan, TripRequest } from './types/trip'
 
@@ -15,6 +19,8 @@ const TripMap = lazy(() => import('./map/TripMap'))
 
 function App() {
   const server = useServerStatus()
+  useLang() // draws the whole page again when the language changes
+  const [theme, toggleTheme] = useTheme()
   const { status, plan: lastPlan, preview, error, request, submit, cancel } = useTripPlan(server)
 
   // A new trip's first route replaces the previous plan on screen as soon as it arrives.
@@ -63,8 +69,14 @@ function App() {
     <div className="app">
       <aside className="panel">
         <header className="panel__header">
-          <h1>Haulcast</h1>
-          <p>Weather-aware truck routing</p>
+          <div className="panel__title">
+            <h1>Haulcast</h1>
+            <p>{t('Weather-aware truck routing')}</p>
+          </div>
+          <div className="panel__controls">
+            <LangToggle />
+            <ThemeToggle theme={theme} onToggle={toggleTheme} />
+          </div>
         </header>
 
         <div hidden={formFolded}>
@@ -95,14 +107,14 @@ function App() {
         )}
         {!plan && !preview && !loading && (
           <p className="empty">
-            Enter a trip and Haulcast will compare three truck routes by weather risk and travel time.
+            {t('Enter a trip and Haulcast will compare three truck routes by weather risk and travel time.')}
           </p>
         )}
       </aside>
 
-      <main className="stage" aria-label="Map">
+      <main className="stage" aria-label={t('Map')}>
         <MapBoundary>
-          <Suspense fallback={<div className="map map--loading">Loading map…</div>}>
+          <Suspense fallback={<div className="map map--loading">{t('Loading map…')}</div>}>
             <TripMap
               plan={plan}
               preview={preview}
@@ -113,6 +125,7 @@ function App() {
               onOpenCheckpoint={openCheckpoint}
               picker={picker}
               pins={pins}
+              theme={theme}
             />
           </Suspense>
         </MapBoundary>
