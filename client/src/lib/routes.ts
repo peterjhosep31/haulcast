@@ -71,3 +71,45 @@ export function compareToBest(route: Route, best: Route): string {
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
+
+/** Routes this close in length and time are, for a driver, the same trip. */
+const SAME_TRIP_MILES = (distance: number) => Math.max(3, distance * 0.04)
+const SAME_TRIP_SECONDS = (duration: number) => Math.max(300, duration * 0.05)
+
+export interface SimilarGroup {
+  ids: string[]
+  /** The largest difference in length and in time between two routes of the group. */
+  miles: number
+  seconds: number
+}
+
+/**
+ * Groups of routes that are nearly the same trip (within 4% of the miles and 5% of the time, at
+ * least 3 miles and 5 minutes), so the cards can say why their numbers hardly differ. A route is in
+ * a group when it is close to any route of it.
+ */
+export function similarRoutes(routes: Route[]): SimilarGroup[] {
+  const close = (a: Route, b: Route) =>
+    Math.abs(a.distance_mi - b.distance_mi) <= SAME_TRIP_MILES(Math.max(a.distance_mi, b.distance_mi)) &&
+    Math.abs(a.duration_s - b.duration_s) <= SAME_TRIP_SECONDS(Math.max(a.duration_s, b.duration_s))
+
+  const groups: Route[][] = []
+  for (const route of routes) {
+    const joined = groups.filter((group) => group.some((member) => close(member, route)))
+    const merged = [route, ...joined.flat()]
+    for (const group of joined) groups.splice(groups.indexOf(group), 1)
+    groups.push(merged)
+  }
+
+  return groups
+    .filter((group) => group.length > 1)
+    .map((group) => {
+      const miles = group.map((route) => route.distance_mi)
+      const seconds = group.map((route) => route.duration_s)
+      return {
+        ids: group.map((route) => route.id).sort(),
+        miles: Math.max(...miles) - Math.min(...miles),
+        seconds: Math.max(...seconds) - Math.min(...seconds),
+      }
+    })
+}

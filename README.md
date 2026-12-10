@@ -176,6 +176,11 @@ The interface is in English and Spanish, with a button in the header to switch (
 
 The theme is light or dark. Until the driver chooses one it follows the device (`prefers-color-scheme`) and changes with it; the choice is then kept. The colours are CSS variables (`index.css`), and the dark base map is made by darkening the colours of the OpenFreeMap style when it loads (`lib/mapStyle.ts`), so no second map style is needed.
 
+## Small helpers
+
+- **Now** next to the departure sets it to the current time (the server accepts a departure up to 5 minutes in the past).
+- When two routes are nearly the same trip (within 4% of the miles, at least 3, and 5% of the time, at least 5 minutes) a notice says so and by how much, so their almost equal numbers do not look like a mistake.
+
 ## How the recommendation is made
 
 Routes that cross a **No Travel** checkpoint are left out. The rest are compared in the order the assessment asks for: fewest **Severe** miles, then fewest **High** miles, then lowest **average risk**, then shortest **travel time**. Severe and High miles are compared exactly. Average risk only separates two routes when they differ by more than 0.05 (on the 0-4 scale): below that they tie on risk and the faster one wins, because 0.09 against 0.10 is a rounding difference that should not send a truck hours out of its way (Seattle to Missoula did exactly that before this margin). The `reason` says which criterion decided, names the route it beat, and says what the choice costs when the recommended route is not the fastest. If every route has a No Travel checkpoint the answer is "do not travel", with no route.
@@ -198,7 +203,7 @@ The assessment leaves some things open. These are the choices made:
 | 6 | Is hour 0 of the slider now, or the departure? | **Now**; the slider opens at the departure hour when it falls inside the 48 hours, and says so. |
 | 7 | How are miles counted per level? | Each stretch between two checkpoints takes the worse level of its two ends, so a hazard is never diluted by a calm neighbour. |
 | 8 | "Average risk" is not defined. | Low 0, Moderate 1, High 2, Severe 3, No Travel 4, weighted by miles. |
-| 9 | Sustained wind or gusts? | Sustained wind at 10 m: the table speaks of wind speed. |
+| 9 | Sustained wind or gusts? | By default the sustained wind at 10 m: the table speaks of wind speed. The gusts are always shown next to it, and the option **Count wind gusts as wind** reads the stronger of the two in the table (and in the load rules) instead. |
 | 10 | When is the weather read at a checkpoint? | At the hour nearest to its ETA, with no interpolation. The ETA follows the speed TomTom expects on each stretch. |
 | 11 | The weight of the load vs. the weight of the truck. | The risk rules use the load alone. Routing uses the gross weight (load + 35,000 lb tractor-trailer). |
 
@@ -232,6 +237,7 @@ TomTom is asked for the fastest truck route and up to two alternatives. When it 
 
 - `origin_point` and `destination_point` are optional `[lat, lon]` pairs. The web app sends them when the user picks a city from the suggestions, so the server uses that exact place instead of geocoding the text.
 - `include_rests` (optional, default `false`) adds the legal rests to every arrival time (see Legal rest breaks).
+- `include_gusts` (optional, default `false`) reads the table's wind as the stronger of the wind and its gust (assumption 9). The plan echoes it, and the heatmap request takes it too so the map agrees with the plan.
 - `departure` must include a time zone, be no more than 5 minutes in the past and at most 7 days ahead.
 - `load_lb` is the weight of the load, 1 to 80,000 lb. Routing uses the gross weight (load + 35,000 lb for a standard tractor-trailer, 70 ft by 8.5 ft by 13.5 ft); the response flags `overweight` when that passes the 80,000 lb legal limit (a load above 45,000 lb) but still plans the trip. The risk rules use the load alone. `interval_mi` is 10, 25 or 50.
 
@@ -243,7 +249,7 @@ The response has `routes` (geometry as GeoJSON `[lon, lat]`, a risk summary and 
 { "cells": [[32.8, -96.8], [32.9, -96.9]], "start": "<heatmap.start of the plan>", "load_lb": 40000 }
 ```
 
-Returns `{start, hours, cells}`. Each cell is `{lat, lon, index, wind_mph, rain_in_hr, snow_in_hr, wind_level, rain_level, snow_level, load_rule}`, and every one of those lists has 49 values, one per hour from `start`: `index` is the risk index from 0 to 1 (`floor(index × 4)` is the risk level) that the colours are drawn from; the others are the weather behind it, the risk level of each condition, and whether the load rules raised the wind level. A value is `null` where there is no forecast. `start` must be the current hour of the plan (at most 3 hours old). A chunk of 60 cells is about 90 KB (9 KB compressed).
+Returns `{start, hours, cells}`. Each cell is `{lat, lon, index, wind_mph, gust_mph, rain_in_hr, snow_in_hr, wind_level, rain_level, snow_level, load_rule}`, and every one of those lists has 49 values, one per hour from `start`: `index` is the risk index from 0 to 1 (`floor(index × 4)` is the risk level) that the colours are drawn from; the others are the weather behind it, the risk level of each condition, and whether the load rules raised the wind level. A value is `null` where there is no forecast. `start` must be the current hour of the plan (at most 3 hours old). A chunk of 60 cells is about 90 KB (9 KB compressed).
 
 **Weather quota.** Open-Meteo counts every cell as one call (600 a minute). So the plan only fetches the checkpoint cells, the heatmap points are chosen on the same cells, forecasts are cached for an hour, and a trip whose checkpoints would need more than 400 cells uses a coarser grid (0.2 or 0.3 degrees). Routes are cached for an hour too: asking again for the same trip does not call TomTom.
 

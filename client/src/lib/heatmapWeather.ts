@@ -35,7 +35,7 @@ export function conditionsAt(cell: HeatmapCell, hour: number): Conditions {
   const [windLevel, rainLevel, snowLevel] = levels as RiskValue[]
   return {
     level: Math.max(windLevel, rainLevel, snowLevel) as RiskValue,
-    weather: { wind_mph: wind, rain_in_hr: rain, snow_in_hr: snow },
+    weather: { wind_mph: wind, gust_mph: cell.gust_mph?.[hour] ?? null, rain_in_hr: rain, snow_in_hr: snow },
     factors: { wind: windLevel, rain: rainLevel, snow: snowLevel },
     load_rule_applied: cell.load_rule[hour] === true,
   }

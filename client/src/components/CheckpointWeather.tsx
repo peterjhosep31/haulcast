@@ -1,4 +1,4 @@
-import { formatRate, formatWeight, formatWind } from '../lib/format'
+import { formatRate, formatWeight, formatWindWithGust } from '../lib/format'
 import { riskStyle } from '../lib/risk'
 import type { Conditions, RiskValue } from '../types/trip'
 import { RiskBadge } from './RiskBadge'
@@ -11,7 +11,7 @@ export function CheckpointWeather({ conditions, loadLb }: { conditions: Conditio
     <>
       {weather && factors ? (
         <dl className="popup__weather">
-          <Condition label={t('Wind')} value={formatWind(weather.wind_mph)} level={factors.wind} />
+          <Condition label={t('Wind')} value={formatWindWithGust(weather.wind_mph, weather.gust_mph)} level={factors.wind} />
           <Condition label={t('Rain')} value={formatRate(weather.rain_in_hr)} level={factors.rain} />
           <Condition label={t('Snow')} value={formatRate(weather.snow_in_hr)} level={factors.snow} />
         </dl>
@@ -44,7 +44,7 @@ export function CheckpointWeatherLine({ conditions }: { conditions: Conditions }
   if (!weather || !factors) return <span className="slider__none">{t('No forecast for this time')}</span>
 
   const items: { label: string; value: string; level: RiskValue }[] = [
-    { label: t('Wind'), value: formatWind(weather.wind_mph), level: factors.wind },
+    { label: t('Wind'), value: formatWindWithGust(weather.wind_mph, weather.gust_mph), level: factors.wind },
     { label: t('Rain'), value: formatRate(weather.rain_in_hr), level: factors.rain },
     { label: t('Snow'), value: formatRate(weather.snow_in_hr), level: factors.snow },
   ]

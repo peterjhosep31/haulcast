@@ -23,10 +23,11 @@ export function loadHeatmapChunk(
   start: string,
   loadLb: number,
   signal?: AbortSignal,
+  includeGusts = false,
 ): Promise<HeatmapChunk> {
   return apiPost<HeatmapChunk>(
     '/trips/heatmap/',
-    { cells: cells.map((cell) => [cell.lat, cell.lon]), start, load_lb: loadLb },
+    { cells: cells.map((cell) => [cell.lat, cell.lon]), start, load_lb: loadLb, include_gusts: includeGusts },
     { signal, timeoutMs: HEATMAP_TIMEOUT_MS },
   )
 }

@@ -55,6 +55,18 @@ export const es: Record<string, string> = {
   '{count} suggestions available. Use the up and down arrows to choose.':
     'Hay {count} sugerencias. Usa las flechas arriba y abajo para elegir.',
 
+  // Gusts, the Now button and similar routes
+  Now: 'Ahora',
+  'Count wind gusts as wind': 'Contar las ráfagas como viento',
+  'The risk table speaks of wind. By default it reads the wind speed; with this on, a gust stronger than the wind is read instead.':
+    'La tabla de riesgo habla de viento. Por defecto lee la velocidad del viento; con esto activado, lee la ráfaga cuando es más fuerte.',
+  'gusts {gust}': 'ráfagas {gust}',
+  'The wind risk counts gusts: where a gust is stronger than the wind, the risk table reads the gust.':
+    'El riesgo del viento cuenta las ráfagas: donde una ráfaga es más fuerte que el viento, la tabla de riesgo lee la ráfaga.',
+  and: 'y',
+  'Routes {ids} are nearly the same trip: they differ by at most {miles} and {time}, so their numbers are close.':
+    'Las rutas {ids} son casi el mismo viaje: se diferencian como mucho en {miles} y {time}, por eso sus números se parecen.',
+
   // Validation
   'Enter where the trip starts.': 'Escribe dónde empieza el viaje.',
   'Enter where the trip ends.': 'Escribe dónde termina el viaje.',

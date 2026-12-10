@@ -14,6 +14,8 @@ export interface Place {
 
 export interface Weather {
   wind_mph: number
+  /** The strongest gust of the hour; null when the forecast has none. */
+  gust_mph: number | null
   rain_in_hr: number
   snow_in_hr: number
 }
@@ -93,6 +95,7 @@ export interface HeatmapCell extends HeatmapPosition {
   index: PerHour<number>
   /** The weather behind the index, in the units of Checkpoint.weather. */
   wind_mph: PerHour<number>
+  gust_mph: PerHour<number>
   rain_in_hr: PerHour<number>
   snow_in_hr: PerHour<number>
   wind_level: PerHour<RiskValue>
@@ -143,6 +146,8 @@ export interface TripPlan {
   interval_mi: IntervalMi
   /** The arrival times include the legal rests. */
   include_rests: boolean
+  /** The risk table was read with the stronger of the wind and its gusts. */
+  include_gusts: boolean
   routes: Route[]
   recommendation: Recommendation
   heatmap: Heatmap
@@ -172,6 +177,7 @@ export interface TripRequest {
   interval_mi: IntervalMi
   /** Add the legal rests to the arrival times. Left out, the trip is driven straight through. */
   include_rests?: boolean
+  include_gusts?: boolean
 }
 
 /** Which checkpoint of which route is open on the map. */

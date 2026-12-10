@@ -6,6 +6,7 @@ from django.test import SimpleTestCase
 from django.utils import timezone
 from rest_framework.throttling import ScopedRateThrottle
 
+from trips.domain.risk import Weather
 from trips.providers.base import PlaceNotFound, ProviderError, WeatherLimitReached
 
 from .fakes import FakeRouter, FakeWeather, straight_route
@@ -67,6 +68,11 @@ class PlanEndpointTests(SimpleTestCase):
         self.assertEqual(set(route["rests"][0]), {"kind", "mile", "lat", "lon", "start", "end"})
         self.assertEqual(route["checkpoints"][-1]["eta"], route["arrival"])
 
+    def test_include_gusts_defaults_to_off_and_must_be_a_boolean(self):
+        self.assertIs(self.post(valid_body()).json()["include_gusts"], False)
+        self.assertIs(self.post(valid_body(include_gusts=True)).json()["include_gusts"], True)
+        self.assertError(self.post(valid_body(include_gusts="maybe")), 400, "invalid_request")
+
     def test_include_rests_must_be_a_boolean(self):
         self.assertError(self.post(valid_body(include_rests="maybe")), 400, "invalid_request")
 
@@ -78,7 +84,7 @@ class PlanEndpointTests(SimpleTestCase):
         self.assertEqual(
             set(data),
             {"origin", "destination", "departure", "load_lb", "gross_weight_lb", "overweight",
-             "max_legal_load_lb", "interval_mi", "include_rests", "risk_levels", "routes", "recommendation",
+             "max_legal_load_lb", "interval_mi", "include_rests", "include_gusts", "risk_levels", "routes", "recommendation",
              "heatmap"},
         )
         self.assertEqual((data["gross_weight_lb"], data["overweight"]), (75_000, False))
@@ -100,7 +106,7 @@ class PlanEndpointTests(SimpleTestCase):
         self.assertEqual(checkpoint["mile"], 25.0)
         self.assertEqual(checkpoint["level"], 0)
         self.assertTrue(checkpoint["eta"].endswith("Z"))
-        self.assertEqual(set(checkpoint["weather"]), {"wind_mph", "rain_in_hr", "snow_in_hr"})
+        self.assertEqual(set(checkpoint["weather"]), {"wind_mph", "gust_mph", "rain_in_hr", "snow_in_hr"})
 
         self.assertIn("routes;dur=", response["Server-Timing"])
 
@@ -253,6 +259,19 @@ class HeatmapEndpointTests(SimpleTestCase):
         for hour in range(49):
             worst = max(cell["wind_level"][hour], cell["rain_level"][hour], cell["snow_level"][hour])
             self.assertEqual(int(cell["index"][hour] * 4), worst)
+
+    def test_gusts_count_as_wind_only_when_asked(self):
+        # Calm wind (10 mph) with gusts of 50 mph: Low by the sustained wind; by the gusts, Severe, and No Travel
+        # for the 40,000 lb load of the body (the load rule for 45-54 mph over 30,000 lb).
+        self.weather = FakeWeather(lambda cell, when: Weather(wind_mph=10, rain_in_hr=0, snow_in_hr=0, gust_mph=50))
+
+        plain = self.post(heatmap_body()).json()["cells"][0]
+        gusty = self.post(heatmap_body(include_gusts=True)).json()["cells"][0]
+
+        self.assertEqual((plain["wind_level"][0], gusty["wind_level"][0]), (0, 4))
+        self.assertEqual((plain["wind_mph"][0], gusty["wind_mph"][0]), (10.0, 10.0))  # the speed shown is the wind
+        self.assertEqual((plain["gust_mph"][0], gusty["gust_mph"][0]), (50.0, 50.0))
+        self.assertGreater(gusty["index"][0], plain["index"][0])
 
     def test_invalid_values(self):
         cases = {

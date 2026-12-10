@@ -39,6 +39,19 @@ class Weather:
     wind_mph: float
     rain_in_hr: float
     snow_in_hr: float
+    # The strongest gust of the hour. None when the forecast has none.
+    gust_mph: float | None = None
+
+
+def wind_for_risk(weather: Weather, use_gusts: bool) -> float:
+    """The speed the risk table is read with: the wind, or the gust when it is stronger and gusts count.
+
+    The assessment's table speaks of "wind" without saying whether it means the sustained speed or the
+    gusts, so the sustained speed is the default and counting gusts is the driver's choice.
+    """
+    if use_gusts and weather.gust_mph is not None:
+        return max(weather.wind_mph, weather.gust_mph)
+    return weather.wind_mph
 
 
 @dataclass(frozen=True)
@@ -119,7 +132,7 @@ INDEX_BREAKPOINTS = {
 _LEVEL_TOP_MARGIN = 0.01
 
 
-def risk_index(weather: Weather, load_lb: float) -> float:
+def risk_index(weather: Weather, load_lb: float, use_gusts: bool = False) -> float:
     """A 0-1 index for the heatmap that shows weather building up before it changes level.
 
     Each condition is interpolated between the table thresholds, then kept
@@ -128,9 +141,10 @@ def risk_index(weather: Weather, load_lb: float) -> float:
     The worst condition wins, and floor(index * 4) always equals the level
     from `assess`.
     """
-    wind_level, _ = classify_wind_with_load(weather.wind_mph, load_lb)
+    wind_mph = wind_for_risk(weather, use_gusts)
+    wind_level, _ = classify_wind_with_load(wind_mph, load_lb)
     return max(
-        _condition_index(weather.wind_mph, INDEX_BREAKPOINTS["wind"], wind_level),
+        _condition_index(wind_mph, INDEX_BREAKPOINTS["wind"], wind_level),
         _condition_index(weather.rain_in_hr, INDEX_BREAKPOINTS["rain"], classify_rain(weather.rain_in_hr)),
         _condition_index(weather.snow_in_hr, INDEX_BREAKPOINTS["snow"], classify_snow(weather.snow_in_hr)),
     )
@@ -154,9 +168,9 @@ def _interpolate(value: float, breakpoints: tuple) -> float:
     return breakpoints[-1][1]
 
 
-def assess(weather: Weather, load_lb: float) -> RiskAssessment:
+def assess(weather: Weather, load_lb: float, use_gusts: bool = False) -> RiskAssessment:
     """Risk at one checkpoint: the worst of wind (with load rules), rain and snow."""
-    wind, load_rule_applied = classify_wind_with_load(weather.wind_mph, load_lb)
+    wind, load_rule_applied = classify_wind_with_load(wind_for_risk(weather, use_gusts), load_lb)
     rain = classify_rain(weather.rain_in_hr)
     snow = classify_snow(weather.snow_in_hr)
     return RiskAssessment(

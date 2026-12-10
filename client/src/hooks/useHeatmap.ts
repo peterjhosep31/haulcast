@@ -52,7 +52,7 @@ export function useHeatmap(plan: TripPlan | null) {
       from,
       signal: controller.signal,
       fetchChunk: async (cells, signal) =>
-        (await loadHeatmapChunk(cells, plan.heatmap.start, plan.load_lb, signal)).cells,
+        (await loadHeatmapChunk(cells, plan.heatmap.start, plan.load_lb, signal, plan.include_gusts)).cells,
       onChunk: (cells, next) => {
         progress.current = { plan, next }
         update((previous) => ({ cells: [...previous.cells, ...cells], status: 'loading' }))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDateTime, formatDuration, formatMiles, formatWeight, localInputToIso, nextFullHour, toLocalInputValue } from './format'
+import { formatDateTime, formatDuration, formatWindWithGust, formatMiles, formatWeight, localInputToIso, nextFullHour, toLocalInputValue } from './format'
 
 describe('format', () => {
   it('formats durations in hours and minutes', () => {
@@ -33,5 +33,12 @@ describe('format', () => {
     expect(formatDateTime('2026-12-10T06:05:00Z', 'UTC')).toContain('06:05')
     expect(formatDateTime('2026-12-10T19:00:00Z', 'UTC')).not.toMatch(/AM|PM/)
     expect(formatDateTime('2026-12-10T00:30:00Z', 'UTC')).toContain('00:30')
+  })
+
+  it('shows the gust next to the wind only when it is stronger', () => {
+    expect(formatWindWithGust(20, 31)).toBe('20 mph (gusts 31 mph)')
+    expect(formatWindWithGust(20, 20.4)).toBe('20 mph')
+    expect(formatWindWithGust(20, 12)).toBe('20 mph')
+    expect(formatWindWithGust(20, null)).toBe('20 mph')
   })
 })

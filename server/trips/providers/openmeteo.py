@@ -97,7 +97,7 @@ class OpenMeteoClient:
                 {
                     "latitude": ",".join(f"{lat:.1f}" for lat, _ in cells),
                     "longitude": ",".join(f"{lon:.1f}" for _, lon in cells),
-                    "hourly": "wind_speed_10m,rain,snowfall",
+                    "hourly": "wind_speed_10m,wind_gusts_10m,rain,snowfall",
                     "wind_speed_unit": "mph",
                     "precipitation_unit": "inch",
                     "timezone": "GMT",
@@ -129,6 +129,7 @@ def _parse_location(location: dict[str, Any]) -> HourlyForecast:
         wind_mph=hourly["wind_speed_10m"],
         rain_in=hourly["rain"],
         snow_in=hourly["snowfall"],
+        gust_mph=hourly.get("wind_gusts_10m"),
     )
 
 

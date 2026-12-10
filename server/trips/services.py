@@ -80,6 +80,8 @@ class TripRequest:
     # Take the legal rests (see domain/rests.py) into the arrival times. Off by default: the
     # driver is asked first, because a trip over 8 hours of driving changes a lot with them.
     include_rests: bool = False
+    # Read the wind of the risk table as the stronger of the wind and its gusts (see wind_for_risk).
+    include_gusts: bool = False
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,7 @@ class HeatmapRequest:
     cells: list[LatLon]
     start: datetime
     load_lb: float
+    include_gusts: bool = False
 
 
 class TripError(Exception):
@@ -274,7 +277,7 @@ class TripPlanner:
                 _planned_route(
                     route_id,
                     provider_route,
-                    _assess(checkpoints, forecasts, cell_deg, request.load_lb),
+                    _assess(checkpoints, forecasts, cell_deg, request.load_lb, request.include_gusts),
                     request,
                     taken,
                     length,
@@ -319,7 +322,7 @@ class TripPlanner:
                 raise _provider_trip_error(error) from None
 
         with timer("domain"):
-            result = [_heatmap_cell(cell, forecasts.get(cell), start, request.load_lb) for cell in cells]
+            result = [_heatmap_cell(cell, forecasts.get(cell), start, request.load_lb, request.include_gusts) for cell in cells]
         return HeatmapChunk(start=start, cells=result, timings_ms=timer.totals)
 
     def _locate(self, request: TripRequest) -> tuple[Place, Place]:
@@ -357,14 +360,18 @@ class TripPlanner:
 
 
 def _assess(
-    checkpoints: list[Checkpoint], forecasts: dict[LatLon, HourlyForecast], cell_deg: float, load_lb: float
+    checkpoints: list[Checkpoint],
+    forecasts: dict[LatLon, HourlyForecast],
+    cell_deg: float,
+    load_lb: float,
+    use_gusts: bool = False,
 ) -> list[AssessedCheckpoint]:
     """Each checkpoint with the forecast for the hour the truck gets there, and its risk."""
     assessed = []
     for checkpoint in checkpoints:
         forecast = forecasts.get(cell_of(checkpoint.lat, checkpoint.lon, cell_deg))
         conditions = forecast.weather_at(checkpoint.eta) if forecast else None
-        risk = assess(conditions, load_lb) if conditions else None
+        risk = assess(conditions, load_lb, use_gusts) if conditions else None
         assessed.append(AssessedCheckpoint(checkpoint, conditions, risk))
     return assessed
 
@@ -445,7 +452,7 @@ def _corridor_cells(
 
 
 def _heatmap_cell(
-    cell: LatLon, forecast: HourlyForecast | None, start: datetime, load_lb: float
+    cell: LatLon, forecast: HourlyForecast | None, start: datetime, load_lb: float, use_gusts: bool = False
 ) -> HeatmapCell:
     weather = [
         forecast.weather_at(start + timedelta(hours=hour)) if forecast else None for hour in range(HEATMAP_HOURS)
@@ -453,9 +460,9 @@ def _heatmap_cell(
     return HeatmapCell(
         lat=cell[0],
         lon=cell[1],
-        index=[None if w is None else round(risk_index(w, load_lb), 2) for w in weather],
+        index=[None if w is None else round(risk_index(w, load_lb, use_gusts), 2) for w in weather],
         weather=weather,
-        risk=[None if w is None else assess(w, load_lb) for w in weather],
+        risk=[None if w is None else assess(w, load_lb, use_gusts) for w in weather],
     )
 
 

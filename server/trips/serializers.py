@@ -91,6 +91,7 @@ class TripRequestSerializer(serializers.Serializer):
     load_lb = serializers.FloatField(min_value=1, max_value=MAX_LOAD_LB)
     interval_mi = serializers.ChoiceField(choices=INTERVALS_MI)
     include_rests = serializers.BooleanField(required=False, default=False)
+    include_gusts = serializers.BooleanField(required=False, default=False)
 
     def validate_departure(self, value: datetime) -> datetime:
         now = timezone.now()
@@ -111,6 +112,7 @@ class TripRequestSerializer(serializers.Serializer):
             origin_point=data.get("origin_point"),
             destination_point=data.get("destination_point"),
             include_rests=data["include_rests"],
+            include_gusts=data["include_gusts"],
         )
 
 
@@ -120,6 +122,7 @@ class HeatmapRequestSerializer(serializers.Serializer):
     cells = serializers.ListField(child=PointField(), min_length=1, max_length=MAX_HEATMAP_CHUNK)
     start = AwareDateTimeField()
     load_lb = serializers.FloatField(min_value=1, max_value=MAX_LOAD_LB)
+    include_gusts = serializers.BooleanField(required=False, default=False)
 
     def validate_start(self, value: datetime) -> datetime:
         age = timezone.now() - value
@@ -133,6 +136,7 @@ class HeatmapRequestSerializer(serializers.Serializer):
             cells=data["cells"],
             start=data["start"].astimezone(UTC),
             load_lb=data["load_lb"],
+            include_gusts=data["include_gusts"],
         )
 
 
@@ -171,6 +175,7 @@ def _heatmap_cell(cell: HeatmapCell) -> dict[str, Any]:
         "lon": cell.lon,
         "index": cell.index,
         "wind_mph": [None if w is None else round(w.wind_mph, 1) for w in weather],
+        "gust_mph": [None if w is None or w.gust_mph is None else round(w.gust_mph, 1) for w in weather],
         "rain_in_hr": [None if w is None else round(w.rain_in_hr, 2) for w in weather],
         "snow_in_hr": [None if w is None else round(w.snow_in_hr, 2) for w in weather],
         "wind_level": [None if r is None else int(r.wind) for r in risk],
@@ -192,6 +197,7 @@ def plan_to_dict(plan: TripPlan) -> dict[str, Any]:
         "max_legal_load_lb": STANDARD_TRUCK.max_legal_load_lb,
         "interval_mi": request.interval_mi,
         "include_rests": request.include_rests,
+        "include_gusts": request.include_gusts,
         "risk_levels": [
             {"value": int(level), "key": _level_key(level), "label": level.label} for level in RiskLevel
         ],
@@ -266,6 +272,7 @@ def _checkpoint(assessed: AssessedCheckpoint) -> dict[str, Any]:
         "level": None if risk is None else int(risk.level),
         "weather": None if weather is None else {
             "wind_mph": round(weather.wind_mph, 1),
+            "gust_mph": None if weather.gust_mph is None else round(weather.gust_mph, 1),
             "rain_in_hr": round(weather.rain_in_hr, 2),
             "snow_in_hr": round(weather.snow_in_hr, 2),
         },

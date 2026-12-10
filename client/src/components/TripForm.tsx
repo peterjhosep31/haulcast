@@ -72,6 +72,8 @@ export function TripForm({
   locationNote,
 }: Props) {
   const [values, setValues] = useState(defaultValues)
+  // Read the risk table's wind as the stronger of the wind and its gusts. Off: the sustained wind, as the table says.
+  const [gusts, setGusts] = useState(false)
   // The cities picked from the suggestions. A city typed by hand has no entry: the server looks it up.
   const [picked, setPicked] = useState<Record<PlaceField, PlaceSuggestion | null>>({ origin: null, destination: null })
   const [submitted, setSubmitted] = useState(false)
@@ -143,6 +145,7 @@ export function TripForm({
       destination_point: pointOf(picked.destination, values.destination),
       departure: localInputToIso(values.departure),
       load_lb: Number(values.load_lb),
+      include_gusts: gusts,
       interval_mi: values.interval_mi,
     })
   }
@@ -202,15 +205,20 @@ export function TripForm({
         error={errors.departure}
         hint={t('Your time zone ({zone}). The forecast is read for the time the truck reaches each point.', { zone })}
       >
-        <input
-          id="departure"
-          name="departure"
-          type="datetime-local"
-          value={values.departure}
-          onChange={onText('departure')}
-          aria-invalid={!!errors.departure}
-          aria-describedby={errors.departure ? 'departure-error' : 'departure-hint'}
-        />
+        <div className="departure-row">
+          <input
+            id="departure"
+            name="departure"
+            type="datetime-local"
+            value={values.departure}
+            onChange={onText('departure')}
+            aria-invalid={!!errors.departure}
+            aria-describedby={errors.departure ? 'departure-error' : 'departure-hint'}
+          />
+          <button type="button" className="now-button" onClick={() => update('departure', toLocalInputValue(new Date()))}>
+            {t('Now')}
+          </button>
+        </div>
       </Field>
 
       <div className="form__row">
@@ -261,6 +269,14 @@ export function TripForm({
               })}
         </p>
       )}
+
+      <label className="check">
+        <input type="checkbox" checked={gusts} onChange={(event) => setGusts(event.target.checked)} aria-describedby="gusts-hint" />
+        <span>{t('Count wind gusts as wind')}</span>
+      </label>
+      <p id="gusts-hint" className="hint">
+        {t('The risk table speaks of wind. By default it reads the wind speed; with this on, a gust stronger than the wind is read instead.')}
+      </p>
 
       {generalError && (
         <p className="notice notice--error" role="alert">

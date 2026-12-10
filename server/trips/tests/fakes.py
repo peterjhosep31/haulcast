@@ -90,5 +90,6 @@ class FakeWeather:
                 wind_mph=[w.wind_mph if w else None for w in series],
                 rain_in=[w.rain_in_hr if w else None for w in series],
                 snow_in=[w.snow_in_hr if w else None for w in series],
+                gust_mph=[w.gust_mph if w else None for w in series],
             )
         return forecasts

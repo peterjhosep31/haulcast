@@ -1,4 +1,4 @@
-import { localeOf } from '../i18n'
+import { localeOf, t } from '../i18n'
 
 export function formatMiles(miles: number, digits = 0): string {
   return `${miles.toLocaleString(localeOf(), { minimumFractionDigits: digits, maximumFractionDigits: digits })} mi`
@@ -71,6 +71,12 @@ export function localInputToIso(value: string): string {
 
 export function formatWind(mph: number): string {
   return `${mph.toFixed(0)} mph`
+}
+
+/** "20 mph (gusts 31 mph)": the gust is left out when it is no stronger than the wind. */
+export function formatWindWithGust(windMph: number, gustMph: number | null): string {
+  if (gustMph === null || Math.round(gustMph) <= Math.round(windMph)) return formatWind(windMph)
+  return `${formatWind(windMph)} (${t('gusts {gust}', { gust: formatWind(gustMph) })})`
 }
 
 export function formatRate(inchesPerHour: number): string {

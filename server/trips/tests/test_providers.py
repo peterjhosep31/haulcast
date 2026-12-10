@@ -752,6 +752,7 @@ def om_location(start: datetime, hours: int, wind=10.0, rain=0.0, snow=0.0):
         "hourly": {
             "time": [(start + timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M") for h in range(hours)],
             "wind_speed_10m": [wind] * hours,
+            "wind_gusts_10m": [wind * 1.5] * hours,
             "rain": [rain] * hours,
             "snowfall": [snow] * hours,
         }
@@ -774,6 +775,14 @@ class OpenMeteoTests(TestCase):
             return httpx.Response(200, json=locations[0] if count == 1 else locations)
 
         return OpenMeteoClient(client=mock_client(handler), sleep=no_sleep)
+
+    def test_asks_for_gusts_and_reads_them(self):
+        end = self.START + timedelta(hours=48)
+        result = self.client().hourly([(32.77, -96.79)], self.START, end)
+
+        self.assertIn("wind_gusts_10m", self.requests[0].url.params["hourly"])
+        weather = next(iter(result.values())).weather_at(self.START)
+        self.assertEqual((weather.wind_mph, weather.gust_mph), (20.0, 30.0))
 
     def test_cell_of(self):
         self.assertEqual(cell_of(32.7767, -96.797), (32.8, -96.8))

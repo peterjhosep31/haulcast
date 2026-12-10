@@ -46,7 +46,7 @@ describe('conditionsAt', () => {
   it('reads the weather and the levels of an hour, with the worst as the level', () => {
     expect(conditionsAt(cell, 1)).toEqual({
       level: 3,
-      weather: { wind_mph: 38, rain_in_hr: 0.04, snow_in_hr: 0.6 },
+      weather: { wind_mph: 38, gust_mph: 8, rain_in_hr: 0.04, snow_in_hr: 0.6 },
       factors: { wind: 3, rain: 0, snow: 1 },
       load_rule_applied: true,
     })

@@ -1,11 +1,16 @@
-import { formatDuration } from '../lib/format'
-import { recommendedRoute } from '../lib/routes'
+import { formatDuration, formatMiles } from '../lib/format'
+import { recommendedRoute, similarRoutes } from '../lib/routes'
 import type { TripPlan } from '../types/trip'
 import { t } from '../i18n'
 
 interface Notice {
   text: string
   action?: { label: string; run: () => void }
+}
+
+/** "A", "A and B", "A, B and C". */
+function joinIds(ids: string[]): string {
+  return ids.length < 2 ? ids.join('') : `${ids.slice(0, -1).join(', ')} ${t('and')} ${ids[ids.length - 1]}`
 }
 
 const RULES = 'a 30-minute break after 8 hours of driving and 10 hours off after 11 hours'
@@ -42,6 +47,21 @@ export function Notices({ plan, busy, onRests }: Props) {
         id: route.id,
         miles: Math.round(route.summary.unknown_mi),
       }),
+    })
+  }
+
+  for (const group of similarRoutes(plan.routes)) {
+    notices.push({
+      text: t('Routes {ids} are nearly the same trip: they differ by at most {miles} and {time}, so their numbers are close.', {
+        ids: joinIds(group.ids),
+        miles: formatMiles(group.miles, group.miles < 10 ? 1 : 0),
+        time: formatDuration(group.seconds),
+      }),
+    })
+  }
+  if (plan.include_gusts) {
+    notices.push({
+      text: t('The wind risk counts gusts: where a gust is stronger than the wind, the risk table reads the gust.'),
     })
   }
 

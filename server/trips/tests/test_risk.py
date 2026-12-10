@@ -105,6 +105,39 @@ class AssessTests(TestCase):
         self.assertEqual(M.label, "Moderate")
 
 
+class GustTests(TestCase):
+    def gusty(self, wind=20.0, gust=50.0):
+        return Weather(wind_mph=wind, rain_in_hr=0, snow_in_hr=0, gust_mph=gust)
+
+    def test_gusts_are_ignored_unless_asked_for(self):
+        assessment = assess(self.gusty(), 10_000)
+        self.assertEqual((assessment.wind, assessment.level), (L, L))
+        self.assertEqual(risk_index(self.gusty(), 10_000), risk_index(self.gusty(gust=None), 10_000))
+
+    def test_a_stronger_gust_counts_as_the_wind(self):
+        self.assertEqual(assess(self.gusty(gust=50), 10_000, use_gusts=True).wind, S)
+        self.assertEqual(assess(self.gusty(gust=60), 10_000, use_gusts=True).wind, NT)
+        self.assertEqual(assess(self.gusty(gust=30), 10_000, use_gusts=True).wind, M)
+
+    def test_a_gust_never_lowers_the_wind(self):
+        self.assertEqual(assess(self.gusty(wind=50, gust=30), 10_000, use_gusts=True).wind, S)
+
+    def test_no_gust_in_the_forecast_falls_back_to_the_wind(self):
+        self.assertEqual(assess(self.gusty(wind=40, gust=None), 10_000, use_gusts=True).wind, H)
+
+    def test_the_load_rules_read_the_gust_too(self):
+        heavy = assess(self.gusty(gust=50), 35_000, use_gusts=True)
+        self.assertEqual((heavy.wind, heavy.load_rule_applied), (NT, True))
+        light = assess(self.gusty(gust=50), 25_000, use_gusts=True)
+        self.assertEqual((light.wind, light.load_rule_applied), (S, False))
+
+    def test_the_index_still_matches_the_level(self):
+        for gust in (10, 26, 36, 46, 56, 70):
+            weather = self.gusty(wind=10, gust=gust)
+            level = assess(weather, 35_000, use_gusts=True).level
+            self.assertEqual(int(risk_index(weather, 35_000, use_gusts=True) * 4), min(level, 4), gust)
+
+
 class RiskIndexTests(TestCase):
     def test_breakpoints_mark_each_level(self):
         cases = [

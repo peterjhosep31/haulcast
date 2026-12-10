@@ -63,6 +63,8 @@ class HourlyForecast:
     wind_mph: list[float | None]
     rain_in: list[float | None]
     snow_in: list[float | None]
+    # Gusts, hour by hour, when the provider gives them.
+    gust_mph: list[float | None] | None = None
 
     @property
     def hours(self) -> int:
@@ -87,7 +89,8 @@ class HourlyForecast:
         wind, rain, snow = self.wind_mph[index], self.rain_in[index], self.snow_in[index]
         if wind is None or rain is None or snow is None:
             return None
-        return Weather(wind_mph=wind, rain_in_hr=rain, snow_in_hr=snow)
+        gust = self.gust_mph[index] if self.gust_mph is not None and index < len(self.gust_mph) else None
+        return Weather(wind_mph=wind, rain_in_hr=rain, snow_in_hr=snow, gust_mph=gust)
 
 
 class Router(Protocol):
