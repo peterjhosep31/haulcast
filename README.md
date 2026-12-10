@@ -76,6 +76,7 @@ Open http://localhost:5180. The page shows `API: ok` when it can reach the serve
 | `TOMTOM_API_KEY` | empty | **Required.** TomTom key for geocoding and truck routing ([free account](https://developer.tomtom.com)) |
 | `TOMTOM_BASE_URL` | `https://api.tomtom.com` | |
 | `OPEN_METEO_BASE_URL` | `https://api.open-meteo.com/v1` | Open-Meteo needs no key |
+| `PLAN_RATE_LIMIT` | `20/min` | Trip plans allowed per client IP |
 
 **Client** (`client/.env.local`)
 
@@ -95,3 +96,32 @@ cd server
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/health/` | Returns `{"status": "ok"}` |
+| POST | `/api/trips/plan/` | Plans a trip: 3 routes, checkpoints with ETA, weather and risk, the recommendation and a 0–48 h heatmap |
+
+### `POST /api/trips/plan/`
+
+```json
+{
+  "origin": "Dallas, TX",
+  "destination": "Denver, CO",
+  "departure": "2026-12-11T14:00:00Z",
+  "load_lb": 40000,
+  "interval_mi": 25
+}
+```
+
+- `departure` must include a time zone, be no more than 5 minutes in the past and at most 7 days ahead.
+- `load_lb` is 1 to 80,000 (US federal gross weight limit); `interval_mi` is 10, 25 or 50.
+
+The response has `routes` (geometry as GeoJSON `[lon, lat]`, a risk summary and every checkpoint with its ETA, weather and level), `recommendation` (`route_id`, `criterion` and a readable `reason`) and `heatmap` (cells every ~10 miles along the corridor, each with 49 hourly risk-index values from 0 to 1, where `floor(index × 4)` is the risk level). Risk levels are integers 0–4, named in `risk_levels`. Step timings are in the `Server-Timing` header.
+
+Errors always look like `{"error": {"code", "message", "field"?, "fields"?}}`:
+
+| HTTP | `code` | When |
+|---|---|---|
+| 400 | `invalid_request` | A field is missing or invalid (`fields` lists them) |
+| 422 | `place_not_found` | Origin or destination cannot be found (`field` says which) |
+| 422 | `same_place` | Origin and destination are the same place |
+| 422 | `no_route` | No truck route between the places |
+| 429 | `rate_limited` | More than 20 plans per minute from one client |
+| 502 | `provider_unavailable` | TomTom or Open-Meteo failed |

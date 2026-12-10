@@ -96,27 +96,68 @@ def tt_route(length_mi: float, duration_s: float, legs: list[list[tuple[float, f
 STRAIGHT = [[(32.78, -96.80), (36.0, -100.0), (39.74, -104.99)]]
 
 
+def tt_place(name, lat, lon, result_type="Geography", confidence=1.0):
+    return {
+        "type": result_type,
+        "matchConfidence": {"score": confidence},
+        "address": {"freeformAddress": name},
+        "position": {"lat": lat, "lon": lon},
+    }
+
+
 class TomTomGeocodeTests(TestCase):
-    def test_geocode(self):
-        seen = {}
+    def setUp(self):
+        cache.clear()
+        self.requests: list[httpx.Request] = []
+
+    def client(self, geocode_results, fuzzy_results=()):
+        """Answers the structured geocoder and the fuzzy fallback separately."""
 
         def handler(request):
-            seen["path"] = unquote(request.url.path)
-            seen["params"] = dict(request.url.params)
-            return httpx.Response(200, json={
-                "results": [{"address": {"freeformAddress": "Dallas, TX"},
-                             "position": {"lat": 32.7779, "lon": -96.7962}}]
-            })
+            self.requests.append(request)
+            is_fuzzy = request.url.path.startswith("/search/2/search/")
+            results = fuzzy_results if is_fuzzy else geocode_results
+            return httpx.Response(200, json={"results": list(results)})
 
-        place = TomTomClient(SECRET, client=mock_client(handler)).geocode("  Dallas, TX ")
+        return TomTomClient(SECRET, client=mock_client(handler))
+
+    def test_confident_city_is_used(self):
+        place = self.client([tt_place("Dallas, TX", 32.7779, -96.7962)]).geocode("  Dallas, TX ")
 
         self.assertEqual(place, Place("Dallas, TX", 32.7779, -96.7962))
-        self.assertEqual(seen["path"], "/search/2/geocode/Dallas, TX.json")
-        self.assertEqual(seen["params"]["countrySet"], "US,CA")
-        self.assertEqual(seen["params"]["key"], SECRET)
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(unquote(self.requests[0].url.path), "/search/2/geocode/Dallas, TX.json")
+        self.assertEqual(self.requests[0].url.params["countrySet"], "US,CA")
+        self.assertEqual(self.requests[0].url.params["key"], SECRET)
+
+    def test_numbered_address_is_used(self):
+        result = tt_place("1600 Pennsylvania Ave NW, Washington, DC", 38.9, -77.0, "Point Address")
+        self.assertEqual(self.client([result]).geocode("1600 Pennsylvania Ave").lat, 38.9)
+
+    def test_bare_street_falls_back_to_cities(self):
+        # "Cheyenne WY" comes back from the geocoder as "Cheyenne Way".
+        place = self.client(
+            [tt_place("Cheyenne Way, Nepean ON", 45.3, -75.7, "Street")],
+            [tt_place("Cheyenne, WY", 41.14, -104.82)],
+        ).geocode("Cheyenne WY")
+
+        self.assertEqual(place.name, "Cheyenne, WY")
+        fuzzy = self.requests[1].url.params
+        self.assertEqual((fuzzy["idxSet"], fuzzy["typeahead"]), ("Geo", "false"))
+
+    def test_unconfident_nonsense_is_not_found(self):
+        client = self.client([tt_place("Nowhere Lane, Athens, GA", 34.0, -83.4, "Street", 0.597)], [])
+        with self.assertRaises(PlaceNotFound):
+            client.geocode("Qzxwvplk Nowhere")
+
+    def test_geocode_is_cached(self):
+        client = self.client([tt_place("Dallas, TX", 32.7779, -96.7962)])
+        client.geocode("Dallas, TX")
+        client.geocode("  dallas,   tx ")
+        self.assertEqual(len(self.requests), 1)
 
     def test_place_not_found(self):
-        client = TomTomClient(SECRET, client=mock_client(lambda r: httpx.Response(200, json={"results": []})))
+        client = self.client([], [])
         with self.assertRaises(PlaceNotFound):
             client.geocode("Nowhereville")
         with self.assertRaises(PlaceNotFound):

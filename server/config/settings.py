@@ -56,7 +56,13 @@ CACHES = {
 REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    # A public, read-only planner: no accounts, so no authentication.
+    "DEFAULT_AUTHENTICATION_CLASSES": [],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
     "UNAUTHENTICATED_USER": None,
+    "EXCEPTION_HANDLER": "trips.views.api_exception_handler",
+    # Each plan spends TomTom and Open-Meteo quota: limit it per client IP.
+    "DEFAULT_THROTTLE_RATES": {"plan": os.getenv("PLAN_RATE_LIMIT", "20/min")},
 }
 
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5180")

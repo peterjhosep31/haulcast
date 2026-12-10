@@ -1,1 +1,153 @@
 """Request validation and response shapes for the trips API."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from rest_framework import serializers
+
+from .domain.recommendation import AssessedCheckpoint, RouteSummary
+from .domain.risk import RiskLevel
+from .services import PlannedRoute, TripPlan, TripRequest
+
+MAX_LOAD_LB = 80_000  # US federal gross weight limit
+INTERVALS_MI = (10, 25, 50)
+DEPARTURE_GRACE = timedelta(minutes=5)
+MAX_DEPARTURE_AHEAD = timedelta(days=7)
+
+
+class AwareDateTimeField(serializers.DateTimeField):
+    """An ISO 8601 date-time that must state its time zone.
+
+    A naive time would be read as UTC and could shift every ETA by hours.
+    """
+
+    default_error_messages = {
+        "naive": "Include a time zone, e.g. 2026-12-11T14:00:00Z or 2026-12-11T08:00:00-06:00.",
+    }
+
+    def to_internal_value(self, value):
+        if isinstance(value, str):
+            parsed = parse_datetime(value.strip())
+            if parsed is not None and parsed.tzinfo is None:
+                self.fail("naive")
+        return super().to_internal_value(value)
+
+
+class TripRequestSerializer(serializers.Serializer):
+    origin = serializers.CharField(max_length=200)
+    destination = serializers.CharField(max_length=200)
+    departure = AwareDateTimeField()
+    load_lb = serializers.FloatField(min_value=1, max_value=MAX_LOAD_LB)
+    interval_mi = serializers.ChoiceField(choices=INTERVALS_MI)
+
+    def validate_departure(self, value: datetime) -> datetime:
+        now = timezone.now()
+        if value < now - DEPARTURE_GRACE:
+            raise serializers.ValidationError("Departure cannot be in the past.")
+        if value > now + MAX_DEPARTURE_AHEAD:
+            raise serializers.ValidationError("Departure must be within the next 7 days.")
+        return value
+
+    def to_trip_request(self) -> TripRequest:
+        data = self.validated_data
+        return TripRequest(
+            origin=data["origin"],
+            destination=data["destination"],
+            departure=data["departure"].astimezone(UTC),
+            load_lb=data["load_lb"],
+            interval_mi=data["interval_mi"],
+        )
+
+
+def plan_to_dict(plan: TripPlan) -> dict[str, Any]:
+    request = plan.request
+    return {
+        "origin": _place(plan.origin),
+        "destination": _place(plan.destination),
+        "departure": _iso(request.departure),
+        "load_lb": request.load_lb,
+        "interval_mi": request.interval_mi,
+        "risk_levels": [
+            {"value": int(level), "key": _level_key(level), "label": level.label} for level in RiskLevel
+        ],
+        "routes": [_route(route) for route in plan.routes],
+        "recommendation": {
+            "route_id": plan.recommendation.route_id,
+            "criterion": plan.recommendation.criterion.value,
+            "reason": plan.recommendation.reason,
+            "ranking": plan.recommendation.ranking,
+            "excluded": plan.recommendation.excluded,
+        },
+        "heatmap": {
+            "start": _iso(plan.heatmap_start),
+            "hours": len(plan.heatmap_cells[0].index) if plan.heatmap_cells else 0,
+            "cells": [
+                {"lat": cell.lat, "lon": cell.lon, "index": cell.index} for cell in plan.heatmap_cells
+            ],
+        },
+    }
+
+
+def server_timing(plan: TripPlan) -> str:
+    return ", ".join(f"{name};dur={ms:.0f}" for name, ms in plan.timings_ms.items())
+
+
+def _route(route: PlannedRoute) -> dict[str, Any]:
+    return {
+        "id": route.id,
+        "forced": route.forced,
+        "distance_mi": round(route.distance_mi, 1),
+        "duration_s": round(route.duration_s),
+        "arrival": _iso(route.arrival),
+        # GeoJSON order: [lon, lat].
+        "geometry": [[round(lon, 5), round(lat, 5)] for lat, lon in route.geometry],
+        "summary": _summary(route.summary),
+        "checkpoints": [_checkpoint(c) for c in route.checkpoints],
+    }
+
+
+def _summary(summary: RouteSummary) -> dict[str, Any]:
+    return {
+        "miles_by_level": {_level_key(level): round(mi, 1) for level, mi in summary.miles_by_level.items()},
+        "unknown_mi": round(summary.unknown_mi, 1),
+        "average_risk": None if summary.average_risk is None else round(summary.average_risk, 2),
+        "max_level": None if summary.max_level is None else int(summary.max_level),
+        "has_no_travel": summary.has_no_travel,
+    }
+
+
+def _checkpoint(assessed: AssessedCheckpoint) -> dict[str, Any]:
+    checkpoint, weather, risk = assessed.checkpoint, assessed.weather, assessed.risk
+    return {
+        "index": checkpoint.index,
+        "mile": round(checkpoint.distance_mi, 1),
+        "lat": round(checkpoint.lat, 5),
+        "lon": round(checkpoint.lon, 5),
+        "eta": _iso(checkpoint.eta),
+        "level": None if risk is None else int(risk.level),
+        "weather": None if weather is None else {
+            "wind_mph": round(weather.wind_mph, 1),
+            "rain_in_hr": round(weather.rain_in_hr, 2),
+            "snow_in_hr": round(weather.snow_in_hr, 2),
+        },
+        "factors": None if risk is None else {
+            "wind": int(risk.wind),
+            "rain": int(risk.rain),
+            "snow": int(risk.snow),
+        },
+        "load_rule_applied": bool(risk and risk.load_rule_applied),
+    }
+
+
+def _place(place) -> dict[str, Any]:
+    return {"name": place.name, "lat": round(place.lat, 5), "lon": round(place.lon, 5)}
+
+
+def _level_key(level: RiskLevel) -> str:
+    return level.name.lower()
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")

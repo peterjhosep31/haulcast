@@ -45,6 +45,47 @@ def point_at_distance(points: list[LatLon], cumulative: list[float], distance: f
     return lerp_point(points[i - 1], points[i], t)
 
 
+def simplify(points: list[LatLon], tolerance_deg: float) -> list[LatLon]:
+    """Douglas-Peucker simplification, keeping both ends.
+
+    Only for drawing: risk and ETAs are always computed on the full polyline.
+    Iterative, so a 10,000-point route cannot hit the recursion limit.
+    Distances are measured in degrees, which is fine at map-drawing tolerances.
+    """
+    if len(points) <= 2:
+        return list(points)
+
+    keep = [False] * len(points)
+    keep[0] = keep[-1] = True
+    tolerance_sq = tolerance_deg * tolerance_deg
+    stack = [(0, len(points) - 1)]
+    while stack:
+        start, end = stack.pop()
+        if end - start < 2:
+            continue
+        farthest, farthest_sq = start, -1.0
+        for i in range(start + 1, end):
+            distance_sq = _segment_distance_sq(points[i], points[start], points[end])
+            if distance_sq > farthest_sq:
+                farthest, farthest_sq = i, distance_sq
+        if farthest_sq > tolerance_sq:
+            keep[farthest] = True
+            stack.append((start, farthest))
+            stack.append((farthest, end))
+    return [point for point, kept in zip(points, keep) if kept]
+
+
+def _segment_distance_sq(p: LatLon, a: LatLon, b: LatLon) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length_sq = dx * dx + dy * dy
+    if length_sq == 0:
+        t = 0.0
+    else:
+        t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length_sq))
+    ex, ey = a[0] + t * dx - p[0], a[1] + t * dy - p[1]
+    return ex * ex + ey * ey
+
+
 def offset_midpoint(points: list[LatLon], fraction: float) -> LatLon:
     """A point beside the middle of the route, to force a different route through it.
 

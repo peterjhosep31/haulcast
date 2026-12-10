@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+from django.core.cache import cache as default_cache
 
 from trips.domain.geo import LatLon, offset_midpoint
 
@@ -23,6 +24,12 @@ M_PER_MI = 1609.344
 DETOUR_FRACTION = 0.15
 # Routes whose lengths differ by less than this are treated as the same route.
 DUPLICATE_LENGTH_RATIO = 0.01
+# Places do not move: cache geocoding for a day to save TomTom quota.
+GEOCODE_CACHE_TTL_S = 24 * 60 * 60
+COUNTRIES = "US,CA"
+# Geocoder answers trusted as they are; a bare street is not a useful trip end.
+MIN_MATCH_CONFIDENCE = 0.8
+TRUSTED_RESULT_TYPES = {"Geography", "Point Address", "Address Range"}
 
 
 class TomTomClient:
@@ -32,6 +39,7 @@ class TomTomClient:
         client: httpx.Client | None = None,
         base_url: str = "https://api.tomtom.com",
         sleep: Callable[[float], None] = time.sleep,
+        cache: Any = None,
     ):
         if not api_key:
             raise ProviderError("The TomTom API key is not configured.")
@@ -39,24 +47,43 @@ class TomTomClient:
         self._client = client or httpx.Client(timeout=15)
         self._base = base_url.rstrip("/")
         self._sleep = sleep
+        self._cache = cache if cache is not None else default_cache
 
     def geocode(self, query: str) -> Place:
-        query = query.strip()
+        query = " ".join(query.split())
         if not query:
             raise PlaceNotFound("Enter a place name.")
+        cache_key = f"tomtom:geocode:{quote(query.lower(), safe='')}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached
+        place = self._geocode(query)
+        self._cache.set(cache_key, place, GEOCODE_CACHE_TTL_S)
+        return place
+
+    def _geocode(self, query: str) -> Place:
+        """Structured geocoding first, then a fuzzy search limited to cities and regions.
+
+        The geocoder reads "Cheyenne WY" as "Cheyenne Way" and turns nonsense
+        into some street called "Nowhere Lane". So its answer is kept only when
+        it is confident and is a city/region or a numbered address; anything
+        else falls back to a fuzzy search over geographies only, which gets
+        "Cheyenne, WY" right and finds nothing for nonsense.
+        """
+        encoded = quote(query, safe="")
+        data = self._get(f"/search/2/geocode/{encoded}.json", {"countrySet": COUNTRIES, "limit": 1})
+        result = (data.get("results") or [None])[0]
+        if result and _is_trustworthy(result):
+            return _place(result, query)
+
         data = self._get(
-            f"/search/2/geocode/{quote(query, safe='')}.json",
-            {"countrySet": "US,CA", "limit": 1},
+            f"/search/2/search/{encoded}.json",
+            {"countrySet": COUNTRIES, "limit": 1, "idxSet": "Geo", "typeahead": "false"},
         )
-        results = data.get("results") or []
-        if not results:
-            raise PlaceNotFound(f'No place found for "{query}". Try adding the state, e.g. "Dallas, TX".')
-        best = results[0]
-        return Place(
-            name=best.get("address", {}).get("freeformAddress", query),
-            lat=best["position"]["lat"],
-            lon=best["position"]["lon"],
-        )
+        result = (data.get("results") or [None])[0]
+        if result:
+            return _place(result, query)
+        raise PlaceNotFound(f'No place found for "{query}". Try a city and state, e.g. "Dallas, TX".')
 
     def routes(
         self,
@@ -122,6 +149,19 @@ class TomTomClient:
             provider=PROVIDER,
             sleep=self._sleep,
         )
+
+
+def _is_trustworthy(result: dict[str, Any]) -> bool:
+    confidence = (result.get("matchConfidence") or {}).get("score", 0)
+    return confidence >= MIN_MATCH_CONFIDENCE and result.get("type") in TRUSTED_RESULT_TYPES
+
+
+def _place(result: dict[str, Any], query: str) -> Place:
+    return Place(
+        name=result.get("address", {}).get("freeformAddress", query),
+        lat=result["position"]["lat"],
+        lon=result["position"]["lon"],
+    )
 
 
 def _depart_at(departure: datetime) -> str:

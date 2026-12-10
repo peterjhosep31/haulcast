@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from unittest import TestCase
 
 from trips.domain.checkpoints import sample_checkpoints
-from trips.domain.geo import cumulative_mi, haversine_mi, offset_midpoint
+from trips.domain.geo import cumulative_mi, haversine_mi, offset_midpoint, simplify
 
 DEPARTURE = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
 
@@ -29,6 +29,15 @@ class GeoTests(TestCase):
         distances = cumulative_mi([north(0), north(10), north(30)])
         self.assertAlmostEqual(distances[1], 10, delta=0.05)
         self.assertAlmostEqual(distances[2], 30, delta=0.05)
+
+    def test_simplify(self):
+        straight = [north(m) for m in range(101)]
+        self.assertEqual(simplify(straight, 0.001), [straight[0], straight[-1]])
+
+        corner = [(0.0, 0.0), (0.0, 0.5), (0.0, 1.0), (0.5, 1.0), (1.0, 1.0)]
+        self.assertEqual(simplify(corner, 0.001), [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)])
+
+        self.assertEqual(simplify([north(0)], 0.001), [north(0)])
 
     def test_offset_midpoint_shifts_to_each_side(self):
         points = [north(0), north(50), north(100)]

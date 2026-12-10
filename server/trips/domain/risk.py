@@ -106,6 +106,54 @@ def classify_wind_with_load(mph: float, load_lb: float) -> tuple[RiskLevel, bool
     return level, False
 
 
+#: Breakpoints of the continuous index: (value, index). They sit on the
+#: table's thresholds, so index 0.25 / 0.5 / 0.75 / 1 marks Moderate / High /
+#: Severe / No Travel and floor(index * 4) equals the risk level.
+INDEX_BREAKPOINTS = {
+    "wind": ((0.0, 0.0), (25.0, 0.25), (35.0, 0.5), (45.0, 0.75), (55.0, 1.0)),
+    "rain": ((0.0, 0.0), (0.10, 0.25), (0.25, 0.5), (0.50, 0.75), (1.00, 1.0)),
+    "snow": ((0.0, 0.0), (0.5, 0.25), (1.0, 0.5), (2.0, 0.75), (3.0, 1.0)),
+}
+
+# Below the next level's index, with room for rounding to 2 decimals.
+_LEVEL_TOP_MARGIN = 0.01
+
+
+def risk_index(weather: Weather, load_lb: float) -> float:
+    """A 0-1 index for the heatmap that shows weather building up before it changes level.
+
+    Each condition is interpolated between the table thresholds, then kept
+    inside its own risk level's band (so load rules and the table's edge
+    cases, like rain of exactly 1.00 in/hr staying Severe, are respected).
+    The worst condition wins, and floor(index * 4) always equals the level
+    from `assess`.
+    """
+    wind_level, _ = classify_wind_with_load(weather.wind_mph, load_lb)
+    return max(
+        _condition_index(weather.wind_mph, INDEX_BREAKPOINTS["wind"], wind_level),
+        _condition_index(weather.rain_in_hr, INDEX_BREAKPOINTS["rain"], classify_rain(weather.rain_in_hr)),
+        _condition_index(weather.snow_in_hr, INDEX_BREAKPOINTS["snow"], classify_snow(weather.snow_in_hr)),
+    )
+
+
+def _condition_index(value: float, breakpoints: tuple, level: RiskLevel) -> float:
+    if level == RiskLevel.NO_TRAVEL:
+        return 1.0
+    raw = _interpolate(value, breakpoints)
+    band_low = level / 4
+    band_top = (level + 1) / 4 - _LEVEL_TOP_MARGIN
+    return min(max(raw, band_low), band_top)
+
+
+def _interpolate(value: float, breakpoints: tuple) -> float:
+    if value <= breakpoints[0][0]:
+        return breakpoints[0][1]
+    for (x0, y0), (x1, y1) in zip(breakpoints, breakpoints[1:]):
+        if value <= x1:
+            return y0 + (y1 - y0) * (value - x0) / (x1 - x0)
+    return breakpoints[-1][1]
+
+
 def assess(weather: Weather, load_lb: float) -> RiskAssessment:
     """Risk at one checkpoint: the worst of wind (with load rules), rain and snow."""
     wind, load_rule_applied = classify_wind_with_load(weather.wind_mph, load_lb)

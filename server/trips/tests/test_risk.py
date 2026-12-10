@@ -8,6 +8,7 @@ from trips.domain.risk import (
     classify_snow,
     classify_wind,
     classify_wind_with_load,
+    risk_index,
 )
 
 L, M, H, S, NT = (
@@ -102,3 +103,42 @@ class AssessTests(TestCase):
     def test_labels(self):
         self.assertEqual(NT.label, "No Travel")
         self.assertEqual(M.label, "Moderate")
+
+
+class RiskIndexTests(TestCase):
+    def test_breakpoints_mark_each_level(self):
+        cases = [
+            (Weather(0, 0, 0), 0.0),
+            (Weather(12.5, 0, 0), 0.125),
+            (Weather(25, 0, 0), 0.25),
+            (Weather(0, 0.25, 0), 0.5),
+            (Weather(0, 0, 2.0), 0.75),
+            (Weather(55, 0, 0), 1.0),
+            (Weather(0, 1.01, 0), 1.0),
+        ]
+        for weather, expected in cases:
+            with self.subTest(weather=weather):
+                self.assertAlmostEqual(risk_index(weather, load_lb=10_000), expected)
+
+    def test_table_edge_stays_in_its_level(self):
+        # Rain of exactly 1.00 in/hr is Severe, not No Travel.
+        self.assertLess(risk_index(Weather(0, 1.0, 0), 0), 1.0)
+
+    def test_load_rules_raise_the_index(self):
+        self.assertEqual(risk_index(Weather(40, 0, 0), 45_000), 0.75)
+        self.assertEqual(risk_index(Weather(50, 0, 0), 35_000), 1.0)
+
+    def test_worst_condition_wins(self):
+        self.assertAlmostEqual(risk_index(Weather(25, 0, 2.0), 0), 0.75)
+
+    def test_always_matches_the_risk_level(self):
+        """floor(index * 4) is the level, before and after rounding to 2 decimals."""
+        for load in (10_000, 30_001, 40_001):
+            for wind in range(0, 70, 1):
+                for rain in (0, 0.05, 0.1, 0.249, 0.25, 0.5, 0.99, 1.0, 1.01):
+                    for snow in (0, 0.49, 0.5, 2.0, 3.0, 3.01):
+                        weather = Weather(wind, rain, snow)
+                        level = assess(weather, load).level
+                        index = risk_index(weather, load)
+                        self.assertEqual(int(index * 4), level, weather)
+                        self.assertEqual(int(round(index, 2) * 4), level, weather)
