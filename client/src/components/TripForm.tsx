@@ -25,6 +25,10 @@ interface Props {
   onPickOnMap: (field: PlaceField, both?: boolean) => void
   /** The places picked so far, as points for the map's markers. */
   onPinsChange: (pins: Pins) => void
+  /** Sets the origin to where the driver is. `locating` while it is being found; `locationNote` if it failed. */
+  onUseMyLocation: () => void
+  locating: boolean
+  locationNote: string | null
 }
 
 // A real trip along I-80, where wind is common: a good first thing to try.
@@ -55,7 +59,18 @@ function serverFieldErrors(error: ApiError | null): FormErrors {
 const pointOf = (place: PlaceSuggestion | null, text: string): [number, number] | undefined =>
   place && place.label === text.trim() ? [place.lat, place.lon] : undefined
 
-export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickOnMap, onPinsChange }: Props) {
+export function TripForm({
+  loading,
+  serverError,
+  onSubmit,
+  ref,
+  picking,
+  onPickOnMap,
+  onPinsChange,
+  onUseMyLocation,
+  locating,
+  locationNote,
+}: Props) {
   const [values, setValues] = useState(defaultValues)
   // The cities picked from the suggestions. A city typed by hand has no entry: the server looks it up.
   const [picked, setPicked] = useState<Record<PlaceField, PlaceSuggestion | null>>({ origin: null, destination: null })
@@ -134,7 +149,13 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
 
   return (
     <form ref={formRef} className="form" onSubmit={handleSubmit} noValidate>
-      <Field id="origin" label={t('Origin')} error={errors.origin}>
+      <Field
+        id="origin"
+        label={t('Origin')}
+        error={errors.origin}
+        hint={locating ? t('Finding your location…') : (locationNote ?? undefined)}
+        live
+      >
         <div className="place-row">
           <PlaceInput
             id="origin"
@@ -146,6 +167,7 @@ export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickO
             onChange={(text) => onPlaceText('origin', text)}
             onPick={(place) => onPlacePick('origin', place)}
           />
+          <LocateButton busy={locating} onLocate={onUseMyLocation} />
           <MapPinButton field="origin" active={picking === 'origin'} onPick={() => onPickOnMap('origin')} />
         </div>
       </Field>
@@ -258,12 +280,15 @@ function Field({
   label,
   error,
   hint,
+  live,
   children,
 }: {
   id: string
   label: string
   error?: string
   hint?: string
+  /** The hint changes while the driver is on the form (a status), so a screen reader announces it. */
+  live?: boolean
   children: ReactNode
 }) {
   return (
@@ -276,12 +301,24 @@ function Field({
         </p>
       ) : (
         hint && (
-          <p id={`${id}-hint`} className="hint">
+          <p id={`${id}-hint`} className="hint" role={live ? 'status' : undefined}>
             {hint}
           </p>
         )
       )}
     </div>
+  )
+}
+
+function LocateButton({ busy, onLocate }: { busy: boolean; onLocate: () => void }) {
+  const text = t('Use my location as the origin')
+  return (
+    <button type="button" className="pin-button" aria-label={text} title={text} aria-busy={busy} disabled={busy} onClick={onLocate}>
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+      </svg>
+    </button>
   )
 }
 

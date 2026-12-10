@@ -8,6 +8,7 @@ import { ThemeToggle } from './components/ThemeToggle'
 import { Results } from './components/Results'
 import { TripForm, type TripFormHandle } from './components/TripForm'
 import { useHeatmap } from './hooks/useHeatmap'
+import { useMyLocation } from './hooks/useMyLocation'
 import { useMapPicker } from './hooks/useMapPicker'
 import { useServerStatus } from './hooks/useServerStatus'
 import { useTheme } from './hooks/useTheme'
@@ -35,6 +36,7 @@ function App() {
   // The ends of the trip can be picked on the map: the form is what a click fills in.
   const formRef = useRef<TripFormHandle>(null)
   const picker = useMapPicker(formRef)
+  const myLocation = useMyLocation(formRef)
   const [pins, setPins] = useState<Pins>({ origin: null, destination: null })
 
   const defaultId = plan ? (plan.recommendation.route_id ?? plan.routes[0]?.id ?? null) : null
@@ -86,8 +88,17 @@ function App() {
             serverError={error}
             onSubmit={submitTrip}
             picking={picker.target?.field ?? null}
-            onPickOnMap={picker.start}
+            onPickOnMap={(field, both) => {
+              myLocation.cancel()
+              picker.start(field, both)
+            }}
             onPinsChange={setPins}
+            onUseMyLocation={() => {
+              picker.cancel()
+              myLocation.locate()
+            }}
+            locating={myLocation.locating}
+            locationNote={myLocation.note}
           />
         </div>
 

@@ -31,6 +31,18 @@ export const es: Record<string, string> = {
   'Planning trip…': 'Planeando el viaje…',
   'Choose A and B on the map': 'Elegir A y B en el mapa',
   'Pick the origin on the map': 'Elegir el origen en el mapa',
+  'Use my location as the origin': 'Usar mi ubicación como origen',
+  'Finding your location…': 'Buscando tu ubicación…',
+  'Location permission was denied. Allow it in your browser, or type the origin.':
+    'Se denegó el permiso de ubicación. Permítelo en tu navegador, o escribe el origen.',
+  'Finding your location took too long. Try again, or type the origin.':
+    'Encontrar tu ubicación tardó demasiado. Inténtalo de nuevo, o escribe el origen.',
+  'This browser cannot tell where you are. Type the origin instead.':
+    'Este navegador no puede saber dónde estás. Escribe el origen.',
+  'You are outside the US and Canada, where Haulcast plans routes. Type the origin instead.':
+    'Estás fuera de Estados Unidos y Canadá, donde Haulcast planea rutas. Escribe el origen.',
+  'Your location is not available right now. Try again, or type the origin.':
+    'Tu ubicación no está disponible ahora. Inténtalo de nuevo, o escribe el origen.',
   'Pick the destination on the map': 'Elegir el destino en el mapa',
   'Suggested cities': 'Ciudades sugeridas',
   'Suggestions are not available now. You can type the whole place.':
