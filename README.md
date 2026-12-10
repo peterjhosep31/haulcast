@@ -4,7 +4,7 @@ Weather-aware truck routing. Given an origin, a destination, a departure time an
 a load weight, Haulcast compares three routes, forecasts the weather at each
 checkpoint for the time the truck will reach it, and recommends the safest one.
 
-**Live app:** https://haulcast.vercel.app (the API sleeps when idle: the first request after a quiet period can take about a minute).
+**Live app:** https://haulcast-nu.vercel.app (the API sleeps when idle: the first request after a quiet period can take about a minute).
 
 ## Stack
 
