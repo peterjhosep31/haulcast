@@ -40,6 +40,11 @@ class FakeRouter:
             raise self._errors[query]
         return self._places[query]
 
+    def suggest(self, query: str) -> list[Place]:
+        if len(query.strip()) < 2:  # like the real provider
+            return []
+        return [place for place in self._places.values() if place.name.lower().startswith(query.lower())]
+
     def main_route(self, origin, destination, departure, load_lb):
         if self._route_error:
             raise self._route_error

@@ -50,9 +50,24 @@ class AwareDateTimeField(serializers.DateTimeField):
         return super().to_internal_value(value)
 
 
+class PointField(serializers.ListField):
+    """A [latitude, longitude] pair."""
+
+    def __init__(self, **kwargs):
+        super().__init__(child=serializers.FloatField(), min_length=2, max_length=2, **kwargs)
+
+    def to_internal_value(self, data):
+        lat, lon = super().to_internal_value(data)
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise serializers.ValidationError("Latitude must be within ±90 and longitude within ±180.")
+        return (lat, lon)
+
+
 class TripRequestSerializer(serializers.Serializer):
     origin = serializers.CharField(max_length=200)
     destination = serializers.CharField(max_length=200)
+    origin_point = PointField(required=False)
+    destination_point = PointField(required=False)
     departure = AwareDateTimeField()
     load_lb = serializers.FloatField(min_value=1, max_value=MAX_LOAD_LB)
     interval_mi = serializers.ChoiceField(choices=INTERVALS_MI)
@@ -73,6 +88,8 @@ class TripRequestSerializer(serializers.Serializer):
             departure=data["departure"].astimezone(UTC),
             load_lb=data["load_lb"],
             interval_mi=data["interval_mi"],
+            origin_point=data.get("origin_point"),
+            destination_point=data.get("destination_point"),
         )
 
 

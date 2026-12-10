@@ -67,6 +67,8 @@ MAX_HEATMAP_CHUNK = 60
 class Router(Protocol):
     def geocode(self, query: str) -> Place: ...
 
+    def suggest(self, query: str) -> list[Place]: ...
+
     def main_route(
         self, origin: Place, destination: Place, departure: datetime, load_lb: float
     ) -> ProviderRoute: ...
@@ -89,6 +91,9 @@ class TripRequest:
     departure: datetime
     load_lb: float
     interval_mi: int
+    # Coordinates of a place the user picked from the suggestions: no need to look it up.
+    origin_point: LatLon | None = None
+    destination_point: LatLon | None = None
 
 
 @dataclass(frozen=True)
@@ -313,7 +318,7 @@ def plan_heatmap(request: HeatmapRequest, weather: WeatherSource) -> HeatmapChun
 
 
 def _locate(router: Router, request: TripRequest) -> tuple[Place, Place]:
-    origin, destination = _geocode_both(router, request.origin, request.destination)
+    origin, destination = _geocode_both(router, request)
     if haversine_mi(origin.latlon, destination.latlon) < SAME_PLACE_MI:
         raise TripError(
             "same_place", "Origin and destination are the same place.", status=422, field="destination"
@@ -321,11 +326,14 @@ def _locate(router: Router, request: TripRequest) -> tuple[Place, Place]:
     return origin, destination
 
 
-def _geocode_both(router: Router, origin: str, destination: str) -> tuple[Place, Place]:
+def _geocode_both(router: Router, request: TripRequest) -> tuple[Place, Place]:
+    asked = {
+        "origin": (request.origin, request.origin_point),
+        "destination": (request.destination, request.destination_point),
+    }
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {
-            "origin": pool.submit(router.geocode, origin),
-            "destination": pool.submit(router.geocode, destination),
+            name: pool.submit(_resolve, router, text, point) for name, (text, point) in asked.items()
         }
         places = {}
         for field_name, future in futures.items():
@@ -336,6 +344,13 @@ def _geocode_both(router: Router, origin: str, destination: str) -> tuple[Place,
             except ProviderError as error:
                 raise _provider_trip_error(error) from None
     return places["origin"], places["destination"]
+
+
+def _resolve(router: Router, text: str, point: LatLon | None) -> Place:
+    """The place the user picked, as it is; otherwise whatever the text geocodes to."""
+    if point is not None:
+        return Place(text, point[0], point[1])
+    return router.geocode(text)
 
 
 def _grid_step(points: list[LatLon]) -> float:

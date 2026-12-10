@@ -6,13 +6,14 @@ from django.test import SimpleTestCase
 from django.utils import timezone
 
 from trips.providers.base import PlaceNotFound, ProviderError, WeatherLimitReached
-from trips.views import HeatmapRateThrottle, PlanRateThrottle, PreviewRateThrottle
+from trips.views import HeatmapRateThrottle, PlanRateThrottle, PreviewRateThrottle, SuggestRateThrottle
 
 from .fakes import FakeRouter, FakeWeather
 
 URL = "/api/trips/plan/"
 PREVIEW_URL = "/api/trips/preview/"
 HEATMAP_URL = "/api/trips/heatmap/"
+SUGGEST_URL = "/api/places/suggest/"
 
 
 def valid_body(**overrides):
@@ -269,3 +270,73 @@ class CompressionTests(SimpleTestCase):
                 URL, valid_body(), content_type="application/json", headers={"Accept-Encoding": "gzip"}
             )
         self.assertEqual(response["Content-Encoding"], "gzip")
+
+
+class SuggestEndpointTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.router = FakeRouter()
+        patcher = mock.patch("trips.views.default_providers", lambda: (self.router, FakeWeather()))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_suggestions_with_coordinates(self):
+        response = self.client.get(SUGGEST_URL, {"q": "orig"})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), {"suggestions": [{"label": "Origin, TX", "lat": 30.0, "lon": -97.0}]})
+
+    def test_nothing_typed_gives_no_suggestions(self):
+        self.assertEqual(self.client.get(SUGGEST_URL).json(), {"suggestions": []})
+        self.assertEqual(self.client.get(SUGGEST_URL, {"q": "x" * 5000}).status_code, 200)
+
+    def test_a_failing_provider_is_a_bad_gateway(self):
+        with mock.patch.object(self.router, "suggest", side_effect=ProviderError("TomTom is not answering.")):
+            response = self.client.get(SUGGEST_URL, {"q": "dal"})
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["error"], {"code": "suggest_unavailable", "message": "TomTom is not answering."})
+
+    def test_has_its_own_rate_limit(self):
+        with mock.patch.object(SuggestRateThrottle, "THROTTLE_RATES", {"suggest": "2/min"}):
+            for _ in range(2):
+                self.client.get(SUGGEST_URL, {"q": "dal"})
+            response = self.client.get(SUGGEST_URL, {"q": "dal"})
+
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (429, "rate_limited"))
+
+
+class PickedPlaceTests(SimpleTestCase):
+    """A place chosen from the suggestions travels with its coordinates: no geocoding."""
+
+    def setUp(self):
+        cache.clear()
+        self.router = FakeRouter(errors={"Picked A": PlaceNotFound("not looked up"), "Picked B": PlaceNotFound("not looked up")})
+        patcher = mock.patch("trips.views.default_providers", lambda: (self.router, FakeWeather()))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def post(self, **overrides):
+        return self.client.post(PREVIEW_URL, valid_body(**overrides), content_type="application/json")
+
+    def test_the_points_replace_the_geocoding(self):
+        response = self.post(
+            origin="Picked A", destination="Picked B", origin_point=[30.0, -97.0], destination_point=[31.45, -97.0]
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["origin"]["name"], "Picked A")
+        self.assertEqual((data["origin"]["lat"], data["origin"]["lon"]), (30.0, -97.0))
+
+    def test_a_typed_place_is_still_looked_up(self):
+        response = self.post(origin="Picked A", destination="Destination")
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["field"], "origin")
+
+    def test_a_point_out_of_range_is_rejected(self):
+        response = self.post(origin_point=[95.0, -97.0])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("origin_point", response.json()["error"]["fields"])

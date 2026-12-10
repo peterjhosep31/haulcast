@@ -35,9 +35,35 @@ class HeatmapRateThrottle(AnonRateThrottle):
     scope = "heatmap"
 
 
+class SuggestRateThrottle(AnonRateThrottle):
+    scope = "suggest"
+
+
 @api_view(["GET"])
 def health(request: Request) -> Response:
     return Response({"status": "ok"})
+
+
+MAX_SUGGEST_QUERY = 100
+
+
+@api_view(["GET"])
+@throttle_classes([SuggestRateThrottle])
+def suggest(request: Request) -> Response:
+    """Cities that match what the user has typed so far, for the origin and destination fields."""
+    query = " ".join(request.query_params.get("q", "").split())[:MAX_SUGGEST_QUERY]
+
+    providers = _providers()
+    if isinstance(providers, Response):
+        return providers
+    router, _ = providers
+
+    try:
+        places = router.suggest(query)
+    except ProviderError as error:
+        return _error("suggest_unavailable", error.message, 502)
+
+    return Response({"suggestions": [{"label": p.name, "lat": p.lat, "lon": p.lon} for p in places]})
 
 
 @api_view(["POST"])
@@ -123,7 +149,7 @@ def api_exception_handler(exc: Exception, context) -> Response | None:
         }
         return _error("invalid_request", "Some fields are not valid.", 400, fields=fields)
     if isinstance(exc, exceptions.Throttled):
-        message = "Too many trip plans. Please wait a minute and try again."
+        message = "Too many requests. Please wait a minute and try again."
         response = _error("rate_limited", message, 429)
         if exc.wait:
             response["Retry-After"] = str(int(exc.wait))

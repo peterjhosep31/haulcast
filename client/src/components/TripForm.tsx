@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import type { ApiError } from '../api/client'
 import { formatWeight, localInputToIso, localZoneName, nextFullHour, toLocalInputValue } from '../lib/format'
+import { PlaceInput } from './PlaceInput'
 import { EMPTY_TRUCK_LB, LEGAL_GROSS_LB, MAX_LOAD_LB, grossWeight } from '../lib/truck'
 import { INTERVALS, validate, type FormErrors, type FormValues } from '../lib/validation'
-import type { IntervalMi, TripRequest } from '../types/trip'
+import type { IntervalMi, PlaceSuggestion, TripRequest } from '../types/trip'
 
 interface Props {
   loading: boolean
@@ -37,8 +38,15 @@ function serverFieldErrors(error: ApiError | null): FormErrors {
   return errors
 }
 
+type PlaceField = 'origin' | 'destination'
+
+const pointOf = (place: PlaceSuggestion | null, text: string): [number, number] | undefined =>
+  place && place.label === text.trim() ? [place.lat, place.lon] : undefined
+
 export function TripForm({ loading, serverError, onSubmit }: Props) {
   const [values, setValues] = useState(defaultValues)
+  // The cities picked from the suggestions. A city typed by hand has no entry: the server looks it up.
+  const [picked, setPicked] = useState<Record<PlaceField, PlaceSuggestion | null>>({ origin: null, destination: null })
   const [submitted, setSubmitted] = useState(false)
   // Fields edited since the current server error, whose server message no longer applies.
   const [edited, setEdited] = useState<{ error: ApiError | null; fields: Set<string> }>({
@@ -71,8 +79,19 @@ export function TripForm({ loading, serverError, onSubmit }: Props) {
     })
   }
 
-  const onText = (name: 'origin' | 'destination' | 'departure' | 'load_lb') => (event: ChangeEvent<HTMLInputElement>) =>
+  const onText = (name: 'departure' | 'load_lb') => (event: ChangeEvent<HTMLInputElement>) =>
     update(name, event.target.value)
+
+  function onPlaceText(name: PlaceField, text: string) {
+    update(name, text)
+    // Editing a picked city makes it a typed one again.
+    setPicked((previous) => (previous[name]?.label === text ? previous : { ...previous, [name]: null }))
+  }
+
+  function onPlacePick(name: PlaceField, place: PlaceSuggestion) {
+    update(name, place.label)
+    setPicked((previous) => ({ ...previous, [name]: place }))
+  }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -86,6 +105,8 @@ export function TripForm({ loading, serverError, onSubmit }: Props) {
     onSubmit({
       origin: values.origin.trim(),
       destination: values.destination.trim(),
+      origin_point: pointOf(picked.origin, values.origin),
+      destination_point: pointOf(picked.destination, values.destination),
       departure: localInputToIso(values.departure),
       load_lb: Number(values.load_lb),
       interval_mi: values.interval_mi,
@@ -95,30 +116,28 @@ export function TripForm({ loading, serverError, onSubmit }: Props) {
   return (
     <form ref={formRef} className="form" onSubmit={handleSubmit} noValidate>
       <Field id="origin" label="Origin" error={errors.origin}>
-        <input
+        <PlaceInput
           id="origin"
-          name="origin"
           value={values.origin}
-          onChange={onText('origin')}
-          placeholder="City, state (e.g. Dallas, TX)"
-          autoComplete="off"
-          maxLength={200}
-          aria-invalid={!!errors.origin}
-          aria-describedby={errors.origin ? 'origin-error' : undefined}
+          picked={picked.origin}
+          placeholder="Start typing a city (e.g. Dallas)"
+          invalid={!!errors.origin}
+          describedBy={errors.origin ? 'origin-error' : undefined}
+          onChange={(text) => onPlaceText('origin', text)}
+          onPick={(place) => onPlacePick('origin', place)}
         />
       </Field>
 
       <Field id="destination" label="Destination" error={errors.destination}>
-        <input
+        <PlaceInput
           id="destination"
-          name="destination"
           value={values.destination}
-          onChange={onText('destination')}
-          placeholder="City, state (e.g. Denver, CO)"
-          autoComplete="off"
-          maxLength={200}
-          aria-invalid={!!errors.destination}
-          aria-describedby={errors.destination ? 'destination-error' : undefined}
+          picked={picked.destination}
+          placeholder="Start typing a city (e.g. Denver)"
+          invalid={!!errors.destination}
+          describedBy={errors.destination ? 'destination-error' : undefined}
+          onChange={(text) => onPlaceText('destination', text)}
+          onPick={(place) => onPlacePick('destination', place)}
         />
       </Field>
 

@@ -112,9 +112,19 @@ export interface TripPlan {
   heatmap: Heatmap
 }
 
+/** A city offered while the user types, with the point the trip will use for it. */
+export interface PlaceSuggestion {
+  label: string
+  lat: number
+  lon: number
+}
+
 export interface TripRequest {
   origin: string
   destination: string
+  /** [lat, lon] of a place picked from the suggestions: the server does not look it up again. */
+  origin_point?: [number, number]
+  destination_point?: [number, number]
   departure: string
   load_lb: number
   interval_mi: IntervalMi

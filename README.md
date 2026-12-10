@@ -81,6 +81,7 @@ The first time the map is opened the base map tiles take a few seconds to load; 
 | `PLAN_RATE_LIMIT` | `20/min` | Trip plans allowed per client IP |
 | `PREVIEW_RATE_LIMIT` | `40/min` | First-route previews allowed per client IP |
 | `HEATMAP_RATE_LIMIT` | `60/min` | Heatmap chunks allowed per client IP |
+| `SUGGEST_RATE_LIMIT` | `120/min` | City suggestions allowed per client IP |
 
 **Client** (`client/.env.local`)
 
@@ -115,6 +116,7 @@ A free server sleeps when idle. The page asks `/api/health/` as soon as it opens
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/health/` | Returns `{"status": "ok"}` |
+| GET | `/api/places/suggest/?q=` | Up to 6 US and Canadian cities that start like `q` (2+ characters), each with its coordinates: `{"suggestions": [{"label", "lat", "lon"}]}` |
 | POST | `/api/trips/preview/` | The provider's best route only (it becomes route A of the plan) |
 | POST | `/api/trips/plan/` | Plans a trip: 3 routes, checkpoints with ETA, weather and risk, the recommendation, and where the heatmap has points |
 | POST | `/api/trips/heatmap/` | The 0–48 h risk of up to 60 of those points |
@@ -131,6 +133,7 @@ A free server sleeps when idle. The page asks `/api/health/` as soon as it opens
 }
 ```
 
+- `origin_point` and `destination_point` are optional `[lat, lon]` pairs. The web app sends them when the user picks a city from the suggestions, so the server uses that exact place instead of geocoding the text.
 - `departure` must include a time zone, be no more than 5 minutes in the past and at most 7 days ahead.
 - `load_lb` is the weight of the load, 1 to 80,000 lb. Routing uses the gross weight (load + 35,000 lb for a standard tractor-trailer, 70 ft by 8.5 ft by 13.5 ft); the response flags `overweight` when that passes the 80,000 lb legal limit (a load above 45,000 lb) but still plans the trip. The risk rules use the load alone. `interval_mi` is 10, 25 or 50.
 

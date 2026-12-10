@@ -39,6 +39,11 @@ ROUTE_CACHE_TTL_S = 60 * 60
 ROUTE_TIMEOUT_S = 30
 DETOUR_TIMEOUT_S = 10
 GEOCODE_TIMEOUT_S = 10
+# Suggestions while the user types: short-lived answers, and no time to wait for them.
+SUGGEST_CACHE_TTL_S = 60 * 60
+SUGGEST_TIMEOUT_S = 5
+SUGGEST_MIN_CHARS = 2
+SUGGEST_LIMIT = 6
 COUNTRIES = "US,CA"
 # Geocoder answers trusted as they are; a bare street is not a useful trip end.
 MIN_MATCH_CONFIDENCE = 0.8
@@ -84,6 +89,44 @@ class TomTomClient:
             return place
 
         return self._geocoding.run(cache_key, look_up)
+
+    def suggest(self, query: str) -> list[Place]:
+        """Cities and towns whose name starts like `query`, best match first.
+
+        Meant for an autocomplete: the places carry their coordinates, so the
+        trip can use the chosen one without looking it up again. Neighbourhoods
+        and counties are left out; a trip goes from town to town.
+        """
+        query = " ".join(query.split())
+        if len(query) < SUGGEST_MIN_CHARS:
+            return []
+        cache_key = f"tomtom:suggest:{quote(query.lower(), safe='')}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return list(cached)
+
+        data = self._get(
+            f"/search/2/search/{quote(query, safe='')}.json",
+            {
+                "countrySet": COUNTRIES,
+                "limit": SUGGEST_LIMIT,
+                "idxSet": "Geo",
+                "typeahead": "true",
+                "entityTypeSet": "Municipality",
+            },
+            timeout=SUGGEST_TIMEOUT_S,
+        )
+        places: list[Place] = []
+        for result in data.get("results") or []:
+            label = (result.get("address") or {}).get("freeformAddress")
+            position = result.get("position") or {}
+            if not label or "lat" not in position or "lon" not in position:
+                continue
+            if any(place.name == label for place in places):
+                continue
+            places.append(Place(label, position["lat"], position["lon"]))
+        self._cache.set(cache_key, places, SUGGEST_CACHE_TTL_S)
+        return places
 
     def _geocode(self, query: str) -> Place:
         """Structured geocoding first, then a fuzzy search limited to cities and regions.

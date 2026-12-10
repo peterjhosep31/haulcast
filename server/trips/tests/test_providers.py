@@ -273,6 +273,68 @@ class TomTomGeocodeTests(TestCase):
             TomTomClient("")
 
 
+class TomTomSuggestTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.requests: list[httpx.Request] = []
+
+    def client(self, results=(), status=200):
+        def handler(request):
+            self.requests.append(request)
+            return httpx.Response(status, json={"results": list(results)})
+
+        return TomTomClient(SECRET, client=mock_client(handler), sleep=no_sleep)
+
+    def test_cities_with_their_coordinates(self):
+        client = self.client([tt_place("Cheyenne, WY", 41.14, -104.82), tt_place("Cheyenne, OK", 35.6, -99.7)])
+
+        places = client.suggest("  Chey ")
+
+        self.assertEqual(places, [Place("Cheyenne, WY", 41.14, -104.82), Place("Cheyenne, OK", 35.6, -99.7)])
+        params = self.requests[0].url.params
+        self.assertEqual(unquote(self.requests[0].url.path), "/search/2/search/Chey.json")
+        self.assertEqual(
+            (params["typeahead"], params["idxSet"], params["entityTypeSet"], params["countrySet"]),
+            ("true", "Geo", "Municipality", "US,CA"),
+        )
+
+    def test_a_single_letter_asks_nothing(self):
+        self.assertEqual(self.client().suggest("c"), [])
+        self.assertEqual(self.requests, [])
+
+    def test_repeated_labels_and_unusable_results_are_skipped(self):
+        client = self.client(
+            [
+                tt_place("Dallas, TX", 32.78, -96.80),
+                tt_place("Dallas, TX", 32.9, -96.9),
+                {"type": "Geography", "address": {}, "position": {"lat": 1, "lon": 1}},
+                {"type": "Geography", "address": {"freeformAddress": "Nowhere"}},
+            ]
+        )
+
+        self.assertEqual(client.suggest("Dal"), [Place("Dallas, TX", 32.78, -96.80)])
+
+    def test_is_cached(self):
+        client = self.client([tt_place("Dallas, TX", 32.78, -96.80)])
+        client.suggest("Dal")
+        client.suggest("  dal ")
+        self.assertEqual(len(self.requests), 1)
+
+    def test_its_own_short_timeout(self):
+        seen = []
+
+        def handler(request):
+            seen.append(request.extensions["timeout"]["read"])
+            return httpx.Response(200, json={"results": []})
+
+        TomTomClient(SECRET, client=mock_client(handler)).suggest("Dal")
+        self.assertEqual(seen, [5])
+
+    def test_a_failing_provider_raises(self):
+        with self.assertRaises(ProviderError):
+            self.client(status=500).suggest("Dal")
+
+
 class TomTomRoutesTests(TestCase):
     def setUp(self):
         caches["routes"].clear()

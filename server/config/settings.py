@@ -86,6 +86,7 @@ REST_FRAMEWORK = {
         "plan": os.getenv("PLAN_RATE_LIMIT", "20/min"),
         "preview": os.getenv("PREVIEW_RATE_LIMIT", "40/min"),
         "heatmap": os.getenv("HEATMAP_RATE_LIMIT", "60/min"),
+        "suggest": os.getenv("SUGGEST_RATE_LIMIT", "120/min"),
     },
 }
 
