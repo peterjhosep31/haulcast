@@ -4,7 +4,8 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -33,6 +34,10 @@ M_PER_MI = 1609.344
 # at once (the wait is one call, not four) and only the most different routes are kept.
 # More points were tried: six cost about 2 s more, as TomTom queues simultaneous calls.
 DETOUR_OFFSETS = (0.15, -0.15, 0.08, -0.08)
+# The detours do not depend on the main call, so on a trip where it is slow (long trips take
+# 5 to 10 s) they are asked for while it runs. A quick main call is awaited first: when it
+# already brings three routes, or the trip is short, no detour call is spent.
+DETOUR_HEAD_START_S = 1.0
 # A point in empty land is snapped to the nearest road, which can be a dead end the route
 # drives to and back. A detour may touch the same road again for this many miles (a ramp,
 # a turn-around); more than that is an excursion, not a different route.
@@ -73,6 +78,7 @@ class TomTomClient:
         sleep: Callable[[float], None] = time.sleep,
         cache: Any = None,
         route_cache: Any = None,
+        detour_head_start_s: float = DETOUR_HEAD_START_S,
     ):
         if not api_key:
             raise ProviderError("The TomTom API key is not configured.")
@@ -83,6 +89,7 @@ class TomTomClient:
         self._cache = cache if cache is not None else default_cache
         self._route_cache = route_cache if route_cache is not None else caches["routes"]
         self._geocoding = SingleFlight()
+        self._detour_head_start_s = detour_head_start_s
 
     def geocode(self, query: str) -> Place:
         query = " ".join(query.split())
@@ -187,11 +194,25 @@ class TomTomClient:
         Fewer than `count` routes come back when the road network leaves no
         real alternative.
         """
-        found = self._direct(origin, destination, departure, load_lb, count - 1)
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            direct = pool.submit(self._direct, origin, destination, departure, load_lb, count - 1)
+            early: Future[list[ProviderRoute]] | None = None
+            try:
+                found = direct.result(timeout=self._detour_head_start_s)
+            except FutureTimeout:
+                # A slow main call: the detours are asked for now instead of after it.
+                early = pool.submit(self._detour_candidates, origin, destination, departure, load_lb)
+                found = direct.result()
 
-        if len(found) < count:
-            found += self._detours(found, origin, destination, departure, load_lb, count - len(found))
-        return found[:count]
+            if len(found) < count:
+                found += self._detours(
+                    found, origin, destination, departure, load_lb, count - len(found), early
+                )
+            return found[:count]
+        finally:
+            # Detour calls still running when three routes are already there are not waited for.
+            pool.shutdown(wait=False, cancel_futures=True)
 
     def _detours(
         self,
@@ -201,11 +222,17 @@ class TomTomClient:
         departure: datetime,
         load_lb: float,
         needed: int,
+        asked: Future[list[ProviderRoute]] | None = None,
     ) -> list[ProviderRoute]:
-        """The `needed` most different routes among those through a point beside the straight line."""
+        """
+        The `needed` most different routes among those through a point beside the straight
+        line. `asked` is the call already started for the candidates, if there is one.
+        """
         main = routes[0]
         taken = list(routes)
-        candidates = self._detour_candidates(origin, destination, departure, load_lb)
+        candidates = (
+            asked.result() if asked else self._detour_candidates(origin, destination, departure, load_lb)
+        )
         chosen: list[ProviderRoute] = []
 
         # The different ones first, then, if three routes are still not there, the least similar.

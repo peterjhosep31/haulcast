@@ -1,6 +1,7 @@
 """Provider tests. All HTTP goes through httpx.MockTransport: nothing reaches the network."""
 
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from unittest import TestCase
 from urllib.parse import unquote
@@ -524,6 +525,62 @@ class TomTomRoutesTests(TestCase):
         routes = client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
 
         self.assertEqual([round(r.distance_mi) for r in routes], [800, 850])
+
+    def slow_main_client(self, main_routes, head_start_s=0.05, main_delay_s=0.4):
+        """The main call answers after `main_delay_s`; detours answer at once (HTTP 400: no route)."""
+        order: list[str] = []
+
+        def handler(request):
+            if unquote(request.url.path).split("/")[4].count(":") == 1:
+                time.sleep(main_delay_s)
+                order.append("main")
+                return httpx.Response(200, json={"routes": main_routes})
+            order.append("detour")
+            return httpx.Response(400, json={"error": {}})
+
+        client = TomTomClient(
+            SECRET, client=mock_client(handler), sleep=no_sleep, detour_head_start_s=head_start_s
+        )
+        return client, order
+
+    def test_detours_start_while_a_slow_main_call_runs(self):
+        client, order = self.slow_main_client([tt_route(800, 40_000, STRAIGHT)])
+
+        routes = client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+
+        self.assertEqual(len(routes), 1)
+        self.assertEqual(order[:-1], ["detour"] * len(DETOUR_OFFSETS))
+        self.assertEqual(order[-1], "main")
+
+    def test_slow_main_call_with_three_routes_does_not_wait_for_detours(self):
+        three = [tt_route(880, 43_800, STRAIGHT), tt_route(798, 45_900, STRAIGHT), tt_route(822, 48_900, STRAIGHT)]
+        client, _ = self.slow_main_client(three)
+
+        self.assertEqual(len(client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)), 3)
+
+    def test_a_quick_main_call_with_three_routes_spends_no_detour_call(self):
+        three = [tt_route(880, 43_800, STRAIGHT), tt_route(798, 45_900, STRAIGHT), tt_route(822, 48_900, STRAIGHT)]
+        client, order = self.slow_main_client(three, head_start_s=5, main_delay_s=0)
+
+        client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+        self.assertEqual(order, ["main"])
+
+    def test_a_quick_main_call_with_fewer_routes_asks_for_detours_after_it(self):
+        client, order = self.slow_main_client([tt_route(800, 40_000, STRAIGHT)], head_start_s=5, main_delay_s=0)
+
+        client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+        self.assertEqual(order, ["main"] + ["detour"] * len(DETOUR_OFFSETS))
+
+    def test_a_failing_main_call_still_fails_while_detours_run(self):
+        def handler(request):
+            if unquote(request.url.path).split("/")[4].count(":") == 1:
+                time.sleep(0.2)
+                return httpx.Response(200, json={"routes": []})
+            return httpx.Response(400, json={"error": {}})
+
+        client = TomTomClient(SECRET, client=mock_client(handler), sleep=no_sleep, detour_head_start_s=0.01)
+        with self.assertRaises(NoRouteFound):
+            client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
 
     def test_failed_detours_are_skipped(self):
         routes = self.client([tt_route(800, 40_000, STRAIGHT)], detour_status=400).routes(
