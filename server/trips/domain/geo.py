@@ -1,6 +1,7 @@
 """Small geometry helpers for route polylines, in miles."""
 
-from math import asin, cos, radians, sin, sqrt
+from bisect import bisect_right
+from math import asin, cos, hypot, radians, sin, sqrt
 
 LatLon = tuple[float, float]
 
@@ -30,3 +31,37 @@ def lerp_point(a: LatLon, b: LatLon, t: float) -> LatLon:
     vertices (a few hundred metres apart).
     """
     return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
+def point_at_distance(points: list[LatLon], cumulative: list[float], distance: float) -> LatLon:
+    """Point `distance` miles along the polyline, given its cumulative distances."""
+    if distance <= 0:
+        return points[0]
+    if distance >= cumulative[-1]:
+        return points[-1]
+    i = bisect_right(cumulative, distance)
+    start, end = cumulative[i - 1], cumulative[i]
+    t = (distance - start) / (end - start) if end > start else 0.0
+    return lerp_point(points[i - 1], points[i], t)
+
+
+def offset_midpoint(points: list[LatLon], fraction: float) -> LatLon:
+    """A point beside the middle of the route, to force a different route through it.
+
+    It is shifted perpendicular to the origin-destination line by `fraction`
+    of that line's length: positive to the left, negative to the right.
+    Uses a local flat projection, fine for the few hundred miles involved.
+    """
+    cumulative = cumulative_mi(points)
+    mid_lat, mid_lon = point_at_distance(points, cumulative, cumulative[-1] / 2)
+
+    (lat1, lon1), (lat2, lon2) = points[0], points[-1]
+    k = cos(radians((lat1 + lat2) / 2))
+    dx, dy = (lon2 - lon1) * k, lat2 - lat1
+    length = hypot(dx, dy)
+    if length == 0:
+        return (mid_lat, mid_lon)
+
+    shift = fraction * length
+    normal_x, normal_y = -dy / length, dx / length
+    return (mid_lat + normal_y * shift, mid_lon + normal_x * shift / k)

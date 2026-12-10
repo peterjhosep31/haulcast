@@ -12,7 +12,7 @@ checkpoint for the time the truck will reach it, and recommends the safest one.
 |---|---|
 | Client | React, TypeScript, Vite |
 | Server | Django, Django REST Framework |
-| Routing | TomTom or HERE truck routing (to be decided) |
+| Routing | TomTom truck routing and geocoding |
 | Weather | Open-Meteo hourly forecast |
 
 ## Project structure
@@ -73,8 +73,9 @@ Open http://localhost:5180. The page shows `API: ok` when it can reach the serve
 | `DJANGO_DEBUG` | `true` | Set to `false` in production |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5180` | Comma-separated client origins |
-| `ROUTING_API_KEY` | empty | Truck routing provider key |
-| `WEATHER_API_BASE_URL` | `https://api.open-meteo.com/v1` | Open-Meteo needs no key |
+| `TOMTOM_API_KEY` | empty | **Required.** TomTom key for geocoding and truck routing ([free account](https://developer.tomtom.com)) |
+| `TOMTOM_BASE_URL` | `https://api.tomtom.com` | |
+| `OPEN_METEO_BASE_URL` | `https://api.open-meteo.com/v1` | Open-Meteo needs no key |
 
 **Client** (`client/.env.local`)
 

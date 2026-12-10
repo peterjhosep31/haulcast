@@ -4,7 +4,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .geo import LatLon, cumulative_mi, lerp_point
+from .geo import LatLon, cumulative_mi, point_at_distance
 
 # A final sample closer than this to the destination is dropped,
 # so the destination is not listed twice.
@@ -53,7 +53,7 @@ def sample_checkpoints(
 
     checkpoints = []
     for index, distance in enumerate(targets):
-        lat, lon = _point_at(points, cumulative, distance)
+        lat, lon = point_at_distance(points, cumulative, distance)
         elapsed_s = _interpolate(profile, distance)
         checkpoints.append(
             Checkpoint(
@@ -65,15 +65,6 @@ def sample_checkpoints(
             )
         )
     return checkpoints
-
-
-def _point_at(points: list[LatLon], cumulative: list[float], distance: float) -> LatLon:
-    if distance >= cumulative[-1]:
-        return points[-1]
-    i = bisect_right(cumulative, distance)
-    start, end = cumulative[i - 1], cumulative[i]
-    t = (distance - start) / (end - start) if end > start else 0.0
-    return lerp_point(points[i - 1], points[i], t)
 
 
 def _time_profile(

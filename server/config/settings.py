@@ -70,5 +70,6 @@ STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Third-party providers (see trips/providers/).
-ROUTING_API_KEY = os.getenv("ROUTING_API_KEY", "")
-WEATHER_API_BASE_URL = os.getenv("WEATHER_API_BASE_URL", "https://api.open-meteo.com/v1")
+TOMTOM_API_KEY = os.getenv("TOMTOM_API_KEY", "")
+TOMTOM_BASE_URL = os.getenv("TOMTOM_BASE_URL", "https://api.tomtom.com")
+OPEN_METEO_BASE_URL = os.getenv("OPEN_METEO_BASE_URL", "https://api.open-meteo.com/v1")
