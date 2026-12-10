@@ -1,0 +1,76 @@
+const NUMBER = new Intl.NumberFormat('en-US')
+
+export function formatMiles(miles: number, digits = 0): string {
+  return `${miles.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })} mi`
+}
+
+export function formatWeight(pounds: number): string {
+  return `${NUMBER.format(Math.round(pounds))} lb`
+}
+
+/** "12 h 05 min", or "45 min" under an hour. */
+export function formatDuration(seconds: number): string {
+  const totalMinutes = Math.round(seconds / 60)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return hours > 0 ? `${hours} h ${String(minutes).padStart(2, '0')} min` : `${minutes} min`
+}
+
+/** "Thu, Dec 10, 7:00 PM MST", in the viewer's time zone unless one is given. */
+export function formatDateTime(iso: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+    timeZone,
+  }).format(new Date(iso))
+}
+
+export function formatTime(iso: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone,
+  }).format(new Date(iso))
+}
+
+/** Short zone name of the viewer, e.g. "MST". */
+export function localZoneName(now = new Date()): string {
+  const part = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
+    .formatToParts(now)
+    .find((p) => p.type === 'timeZoneName')
+  return part?.value ?? ''
+}
+
+/** Value for <input type="datetime-local">: local time as YYYY-MM-DDTHH:mm. */
+export function toLocalInputValue(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  )
+}
+
+/** The next full hour after `from`. */
+export function nextFullHour(from = new Date()): Date {
+  const next = new Date(from)
+  next.setMinutes(0, 0, 0)
+  next.setHours(next.getHours() + 1)
+  return next
+}
+
+/** A datetime-local value (local time, no zone) to ISO 8601 UTC, which the API requires. */
+export function localInputToIso(value: string): string {
+  return new Date(value).toISOString()
+}
+
+export function formatWind(mph: number): string {
+  return `${mph.toFixed(0)} mph`
+}
+
+export function formatRate(inchesPerHour: number): string {
+  return `${inchesPerHour.toFixed(2)} in/hr`
+}

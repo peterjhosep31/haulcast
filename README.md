@@ -61,7 +61,16 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5180. The page shows `API: ok` when it can reach the server.
+Open http://localhost:5180, enter a trip and press **Plan trip**. The form starts filled in with Cheyenne, WY to Salt Lake City, UT (a route across I-80, where wind is common).
+
+The first time the map is opened the base map tiles take a few seconds to load; the three routes appear when the plan returns (usually 3 to 8 seconds).
+
+### Tests
+
+```bash
+cd server && .venv/bin/python manage.py test   # domain, providers, service and API
+cd client && npm test                           # formats, route comparison, validation, GeoJSON
+```
 
 ## Environment variables
 

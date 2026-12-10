@@ -5,6 +5,8 @@ import { defineConfig } from 'vite'
 // never hard-codes its address. In production, set VITE_API_URL instead.
 export default defineConfig({
   plugins: [react()],
+  // MapLibre starts its web worker from its own file URL, which pre-bundling breaks in dev.
+  optimizeDeps: { exclude: ['maplibre-gl'] },
   server: {
     port: 5180,
     strictPort: true,
