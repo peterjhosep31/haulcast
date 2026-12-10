@@ -118,6 +118,9 @@ export function TimeSlider({
         </p>
       )}
       {window && <p className="slider__key">{t('The dark band on the slider is when route {id} is being driven.', { id: route?.id ?? '' })}</p>}
+      <p className="slider__key">
+        {t('The shading is the weather at this hour. Each route is rated with the weather at the hour the truck reaches each point, so a shaded patch can differ from its summary.')}
+      </p>
       {outsideWindow && (
         <p className="slider__notice">{t('This trip departs after the 48-hour forecast, so the slider starts at now.')}</p>
       )}

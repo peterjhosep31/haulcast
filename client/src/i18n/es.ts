@@ -186,6 +186,8 @@ export const es: Record<string, string> = {
   'No forecast here': 'Sin pronóstico aquí',
   'The dark band on the slider is when route {id} is being driven.':
     'La franja oscura del deslizador es cuando se conduce la ruta {id}.',
+  'The shading is the weather at this hour. Each route is rated with the weather at the hour the truck reaches each point, so a shaded patch can differ from its summary.':
+    'El sombreado es el clima de esta hora. Cada ruta se evalúa con el clima de la hora en que el camión llega a cada punto, así que una mancha sombreada puede no coincidir con su resumen.',
   'This trip departs after the 48-hour forecast, so the slider starts at now.':
     'Este viaje sale después del pronóstico de 48 horas, así que el deslizador empieza en ahora.',
   'Truck on route {id}: not departed yet': 'Camión en la ruta {id}: aún no sale',
