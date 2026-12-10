@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { makeCheckpoint, makeRoute } from '../test-utils'
+import { makeCheckpoint, makeHeatmapCell, makeRoute } from '../test-utils'
 import type { HeatmapCell } from '../types/trip'
 import {
   checkpointsGeoJson,
@@ -67,8 +67,8 @@ describe('geojson', () => {
 
   describe('heatmap', () => {
     const cells: HeatmapCell[] = [
-      { lat: 41, lon: -105, index: [0.1, 0.5, null, ...Array.from({ length: 46 }, () => 0.2)] },
-      { lat: 40, lon: -106, index: Array.from({ length: 49 }, () => 0.9) },
+      makeHeatmapCell(41, -105, [0.1, 0.5, null, ...Array.from({ length: 46 }, () => 0.2)]),
+      makeHeatmapCell(40, -106, Array.from({ length: 49 }, () => 0.9)),
     ]
 
     it('has one point per cell with a property for each hour', () => {

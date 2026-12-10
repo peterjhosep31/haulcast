@@ -1,4 +1,4 @@
-import type { Checkpoint, HeatmapPosition, LevelKey, LngLat, Route, RiskValue, TripPlan } from './types/trip'
+import type { Checkpoint, HeatmapCell, HeatmapPosition, LevelKey, LngLat, Route, RiskValue, TripPlan } from './types/trip'
 
 export function makeCheckpoint(overrides: Partial<Checkpoint> = {}): Checkpoint {
   return {
@@ -35,6 +35,23 @@ export function makeRoute(
       has_no_travel: miles.no_travel > 0,
     },
     checkpoints: overrides.checkpoints ?? [makeCheckpoint()],
+  }
+}
+
+/** A heatmap cell with the given risk index per hour, and calm weather behind every hour that has one. */
+export function makeHeatmapCell(lat: number, lon: number, index: (number | null)[]): HeatmapCell {
+  const calm = <T>(value: T) => index.map((v) => (v === null ? null : value))
+  return {
+    lat,
+    lon,
+    index,
+    wind_mph: calm(5),
+    rain_in_hr: calm(0),
+    snow_in_hr: calm(0),
+    wind_level: calm(0 as RiskValue),
+    rain_level: calm(0 as RiskValue),
+    snow_level: calm(0 as RiskValue),
+    load_rule: index.map(() => false),
   }
 }
 

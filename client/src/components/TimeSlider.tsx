@@ -1,9 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { formatDateTime } from '../lib/format'
 import { hourLabel, hourTimeMs, lastHour, tripWindow } from '../lib/forecast'
-import { checkpointAtMile } from '../lib/sector'
 import type { TruckState } from '../lib/truckPosition'
-import type { Route, TripPlan } from '../types/trip'
+import type { Conditions, Route, TripPlan } from '../types/trip'
 import { CheckpointWeatherLine } from './CheckpointWeather'
 
 interface Props {
@@ -13,6 +12,10 @@ interface Props {
   hour: number
   playing: boolean
   truck: TruckState | null
+  /** The weather where the truck is at the slider's time; null while it is not known. */
+  truckWeather: Conditions | null
+  /** The heatmap is still arriving, so a missing value may still come. */
+  weatherLoading: boolean
   outsideWindow: boolean
   onChange: (hour: number) => void
   onTogglePlay: () => void
@@ -28,16 +31,25 @@ function truckText(route: Route | undefined, truck: TruckState | null): string |
 }
 
 /** The forecast clock: moves the heatmap through the next 48 hours. */
-export function TimeSlider({ plan, route, hour, playing, truck, outsideWindow, onChange, onTogglePlay, children }: Props) {
+export function TimeSlider({
+  plan,
+  route,
+  hour,
+  playing,
+  truck,
+  truckWeather,
+  weatherLoading,
+  outsideWindow,
+  onChange,
+  onTogglePlay,
+  children,
+}: Props) {
   const last = lastHour(plan)
   const time = formatDateTime(new Date(hourTimeMs(plan, hour)).toISOString())
   const window = route ? tripWindow(plan, route) : null
   const trackStyle = window ? ({ '--from': window.from, '--span': window.span } as CSSProperties) : undefined
   const ticks = [0, 12, 24, 36, 48].filter((tick) => tick <= last)
   const status = truckText(route, truck)
-  // The truck is where the slider says, at the time the slider says: the weather it meets is
-  // that of the checkpoint it is at, which holds the forecast for the hour the truck gets there.
-  const spot = route && truck ? checkpointAtMile(route, truck.lineMile) : null
 
   return (
     <div className="slider" role="group" aria-label="Forecast time">
@@ -81,10 +93,14 @@ export function TimeSlider({ plan, route, hour, playing, truck, outsideWindow, o
       </div>
 
       {status && <p className="slider__truck">{status}</p>}
-      {spot && (
+      {truck && (
         <p className="slider__weather">
           <span className="slider__where">At the truck</span>
-          <CheckpointWeatherLine checkpoint={spot} />
+          {truckWeather ? (
+            <CheckpointWeatherLine conditions={truckWeather} />
+          ) : (
+            <span className="slider__none">{weatherLoading ? 'Loading the weather…' : 'No forecast here'}</span>
+          )}
         </p>
       )}
       {window && <p className="slider__key">The dark band on the slider is when route {route?.id} is being driven.</p>}

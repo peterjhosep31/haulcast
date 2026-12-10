@@ -13,6 +13,7 @@ from .domain.truck import STANDARD_TRUCK
 from .services import (
     HEATMAP_HOURS,
     MAX_HEATMAP_CHUNK,
+    HeatmapCell,
     HeatmapChunk,
     HeatmapRequest,
     PlannedRoute,
@@ -145,7 +146,27 @@ def heatmap_to_dict(chunk: HeatmapChunk) -> dict[str, Any]:
     return {
         "start": _iso(chunk.start),
         "hours": HEATMAP_HOURS,
-        "cells": [{"lat": cell.lat, "lon": cell.lon, "index": cell.index} for cell in chunk.cells],
+        "cells": [_heatmap_cell(cell) for cell in chunk.cells],
+    }
+
+
+def _heatmap_cell(cell: HeatmapCell) -> dict[str, Any]:
+    """One point with a list per quantity, one value per hour: compact, and null without a forecast.
+
+    The numbers are rounded as a checkpoint's are, so the map shows the same weather in both.
+    """
+    weather, risk = cell.weather, cell.risk
+    return {
+        "lat": cell.lat,
+        "lon": cell.lon,
+        "index": cell.index,
+        "wind_mph": [None if w is None else round(w.wind_mph, 1) for w in weather],
+        "rain_in_hr": [None if w is None else round(w.rain_in_hr, 2) for w in weather],
+        "snow_in_hr": [None if w is None else round(w.snow_in_hr, 2) for w in weather],
+        "wind_level": [None if r is None else int(r.wind) for r in risk],
+        "rain_level": [None if r is None else int(r.rain) for r in risk],
+        "snow_level": [None if r is None else int(r.snow) for r in risk],
+        "load_rule": [bool(r and r.load_rule_applied) for r in risk],
     }
 
 

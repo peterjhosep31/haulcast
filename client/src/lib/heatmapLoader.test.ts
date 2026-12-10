@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
+import { makeHeatmapCell } from '../test-utils'
 import type { HeatmapCell, HeatmapPosition } from '../types/trip'
 import { loadHeatmap } from './heatmapLoader'
 
 const positions: HeatmapPosition[] = Array.from({ length: 7 }, (_, i) => ({ lat: 40 + i, lon: -105 }))
-const cellsFor = (chunk: HeatmapPosition[]): HeatmapCell[] => chunk.map((p) => ({ ...p, index: [0.1] }))
+const cellsFor = (chunk: HeatmapPosition[]): HeatmapCell[] => chunk.map((p) => makeHeatmapCell(p.lat, p.lon, [0.1]))
 
 function setup(fetchChunk: (cells: HeatmapPosition[], signal: AbortSignal) => Promise<HeatmapCell[]>) {
   const chunks: [number[], number][] = []

@@ -33,7 +33,7 @@ from .domain.recommendation import (
     recommend,
     summarize_route,
 )
-from .domain.risk import assess, risk_index
+from .domain.risk import RiskAssessment, Weather, assess, risk_index
 from .providers.base import (
     HourlyForecast,
     NoRouteFound,
@@ -142,9 +142,14 @@ class TripPreview:
 
 @dataclass(frozen=True)
 class HeatmapCell:
+    """One point of the heatmap. Each list has one value per hour from the request's `start`."""
+
     lat: float
     lon: float
-    index: list[float | None]  # one value per hour from the request's `start`
+    index: list[float | None]
+    # What the index comes from, so the map can say it in numbers; None where there is no forecast.
+    weather: list[Weather | None]
+    risk: list[RiskAssessment | None]
 
 
 @dataclass(frozen=True)
@@ -405,11 +410,16 @@ def _corridor_cells(
 def _heatmap_cell(
     cell: LatLon, forecast: HourlyForecast | None, start: datetime, load_lb: float
 ) -> HeatmapCell:
-    values: list[float | None] = []
-    for hour in range(HEATMAP_HOURS):
-        conditions = forecast.weather_at(start + timedelta(hours=hour)) if forecast else None
-        values.append(None if conditions is None else round(risk_index(conditions, load_lb), 2))
-    return HeatmapCell(lat=cell[0], lon=cell[1], index=values)
+    weather = [
+        forecast.weather_at(start + timedelta(hours=hour)) if forecast else None for hour in range(HEATMAP_HOURS)
+    ]
+    return HeatmapCell(
+        lat=cell[0],
+        lon=cell[1],
+        index=[None if w is None else round(risk_index(w, load_lb), 2) for w in weather],
+        weather=weather,
+        risk=[None if w is None else assess(w, load_lb) for w in weather],
+    )
 
 
 def _provider_trip_error(error: ProviderError) -> TripError:

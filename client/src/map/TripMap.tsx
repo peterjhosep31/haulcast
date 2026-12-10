@@ -8,11 +8,13 @@ import { RiskLegend } from '../components/RiskLegend'
 import { TimeSlider } from '../components/TimeSlider'
 import { useForecastClock } from '../hooks/useForecastClock'
 import type { useHeatmap } from '../hooks/useHeatmap'
+import { formatDateTime } from '../lib/format'
 import { hourTimeMs } from '../lib/forecast'
+import { conditionsAt, nearestCell } from '../lib/heatmapWeather'
 import { routeById } from '../lib/routes'
 import { checkpointNear } from '../lib/sector'
 import { truckAt } from '../lib/truckPosition'
-import type { CheckpointRef, TripPlan, TripPreview } from '../types/trip'
+import type { CheckpointRef, HeatmapCell, TripPlan, TripPreview } from '../types/trip'
 import { CheckpointPopup } from './CheckpointPopup'
 import {
   checkpointsGeoJson,
@@ -109,7 +111,7 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
   const [baseMapFailed, setBaseMapFailed] = useState(false)
   // The sector under the pointer changes rarely; the tooltip's position follows the pointer
   // without going through React, so moving the mouse does not redraw the map's components.
-  const [hover, setHover] = useState<CheckpointRef | null>(null)
+  const [hover, setHover] = useState<{ ref: CheckpointRef; cell: HeatmapCell | null } | null>(null)
   const tipRef = useRef<HTMLDivElement>(null)
   const clock = useForecastClock(plan)
 
@@ -126,6 +128,10 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
   const selectedRoute = routeById(plan, selectedId)
   const timeMs = plan ? hourTimeMs(plan, clock.hour) : 0
   const truck = useMemo(() => (selectedRoute ? truckAt(selectedRoute, timeMs) : null), [selectedRoute, timeMs])
+  // The weather where the truck is at the slider's time: the heatmap point nearest to it, at that hour.
+  const truckCell = useMemo(() => (truck ? nearestCell(heatmap.cells, truck.position) : null), [truck, heatmap.cells])
+  const truckWeather = truckCell ? conditionsAt(truckCell, clock.hour) : null
+  const weatherLoading = heatmap.status === 'loading' || heatmap.status === 'waiting'
   const lines = useMemo(() => (selectedId ? routeLayers(selectedId) : []), [selectedId])
   const dots = useMemo(() => (selectedId ? checkpointLayers(selectedId, open) : []), [selectedId, open])
   const previewLines = useMemo(() => previewLayers(), [])
@@ -182,19 +188,25 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
         tip.dataset.flipY = String(!!box && y > box.clientHeight * 0.5)
       }
 
-      const next = sectorUnder(plan, event)
+      const ref = sectorUnder(plan, event)
+      // The weather under the pointer comes from the heatmap point nearest to it.
+      const cell = ref ? nearestCell(heatmap.cells, [event.lngLat.lng, event.lngLat.lat]) : null
       setHover((previous) =>
-        previous?.routeId === next?.routeId && previous?.index === next?.index ? previous : next,
+        previous?.ref.routeId === ref?.routeId && previous?.ref.index === ref?.index && previous?.cell === cell
+          ? previous
+          : ref && { ref, cell },
       )
     },
-    [plan],
+    [plan, heatmap.cells],
   )
 
-  const hoverRoute = routeById(plan, hover?.routeId)
-  const hoverCheckpoint = hoverRoute?.checkpoints.find((checkpoint) => checkpoint.index === hover?.index)
+  const hoverRoute = routeById(plan, hover?.ref.routeId)
+  const hoverCheckpoint = hoverRoute?.checkpoints.find((checkpoint) => checkpoint.index === hover?.ref.index)
   // The open popup already shows its own checkpoint.
   const showHover =
-    !!hoverRoute && !!hoverCheckpoint && !(open?.routeId === hover?.routeId && open?.index === hover?.index)
+    !!hoverRoute &&
+    !!hoverCheckpoint &&
+    !(open?.routeId === hover?.ref.routeId && open?.index === hover?.ref.index)
 
   const stepCheckpoint = (delta: -1 | 1) => {
     const next = openRoute?.checkpoints[openPosition + delta]
@@ -310,7 +322,16 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
       <div ref={tipRef} className="hover-tip" hidden={!showHover} data-flip-x="false" data-flip-y="false">
         {showHover && plan && hoverRoute && hoverCheckpoint && (
           <div className="hover-tip__body">
-            <SectorTooltip routeId={hoverRoute.id} checkpoint={hoverCheckpoint} loadLb={plan.load_lb} />
+            <SectorTooltip
+              routeId={hoverRoute.id}
+              checkpoint={hoverCheckpoint}
+              loadLb={plan.load_lb}
+              slider={{
+                time: formatDateTime(new Date(timeMs).toISOString()),
+                conditions: hover?.cell ? conditionsAt(hover.cell, clock.hour) : null,
+                loading: weatherLoading,
+              }}
+            />
           </div>
         )}
       </div>
@@ -327,6 +348,8 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
           hour={clock.hour}
           playing={clock.playing}
           truck={truck}
+          truckWeather={truckWeather}
+          weatherLoading={weatherLoading}
           outsideWindow={clock.outsideWindow}
           onChange={clock.setHour}
           onTogglePlay={clock.togglePlay}

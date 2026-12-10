@@ -18,16 +18,21 @@ export interface Weather {
   snow_in_hr: number
 }
 
-export interface Checkpoint {
+/** The weather at a place and time, with the risk level of each condition and of the worst. */
+export interface Conditions {
+  level: RiskValue | null
+  weather: Weather | null
+  factors: { wind: RiskValue; rain: RiskValue; snow: RiskValue } | null
+  load_rule_applied: boolean
+}
+
+/** A place along a route, with the weather for the hour the truck gets there. */
+export interface Checkpoint extends Conditions {
   index: number
   mile: number
   lat: number
   lon: number
   eta: string
-  level: RiskValue | null
-  weather: Weather | null
-  factors: { wind: RiskValue; rain: RiskValue; snow: RiskValue } | null
-  load_rule_applied: boolean
 }
 
 export interface RouteSummary {
@@ -63,9 +68,21 @@ export interface HeatmapPosition {
   lon: number
 }
 
+/** One value per hour from the heatmap's start; null where there is no forecast. */
+type PerHour<T> = (T | null)[]
+
 export interface HeatmapCell extends HeatmapPosition {
-  /** Risk index 0-1 for each hour from the heatmap's start; null where there is no forecast. */
-  index: (number | null)[]
+  /** Risk index 0-1: what the colours are drawn from. */
+  index: PerHour<number>
+  /** The weather behind the index, in the units of Checkpoint.weather. */
+  wind_mph: PerHour<number>
+  rain_in_hr: PerHour<number>
+  snow_in_hr: PerHour<number>
+  wind_level: PerHour<RiskValue>
+  rain_level: PerHour<RiskValue>
+  snow_level: PerHour<RiskValue>
+  /** Whether the wind level was raised by the rules for a heavy load. */
+  load_rule: boolean[]
 }
 
 export interface Heatmap {

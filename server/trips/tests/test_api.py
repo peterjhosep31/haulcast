@@ -216,6 +216,17 @@ class HeatmapEndpointTests(SimpleTestCase):
         self.assertEqual(len(data["cells"][0]["index"]), 49)
         self.assertIn("weather;dur=", response["Server-Timing"])
 
+    def test_every_cell_carries_the_weather_of_each_hour(self):
+        cell = self.post(heatmap_body()).json()["cells"][0]
+
+        quantities = ["wind_mph", "rain_in_hr", "snow_in_hr", "wind_level", "rain_level", "snow_level", "load_rule"]
+        for name in ["index", *quantities]:
+            self.assertEqual(len(cell[name]), 49, name)
+        # The same hour read three ways agrees: the level is the worst of the three, and the index follows it.
+        for hour in range(49):
+            worst = max(cell["wind_level"][hour], cell["rain_level"][hour], cell["snow_level"][hour])
+            self.assertEqual(int(cell["index"][hour] * 4), worst)
+
     def test_invalid_values(self):
         cases = {
             "cells": [[], [[1, 2, 3]], [[95, 0]], [[0, 200]], [[1, "x"]], [[30.5, -97.0]] * 61, "all"],

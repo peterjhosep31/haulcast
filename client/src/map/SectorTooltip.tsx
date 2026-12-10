@@ -1,27 +1,44 @@
-import { CheckpointWeather } from '../components/CheckpointWeather'
+import { CheckpointWeather, CheckpointWeatherLine } from '../components/CheckpointWeather'
 import { RiskBadge } from '../components/RiskBadge'
 import { formatDateTime, formatMiles } from '../lib/format'
-import type { Checkpoint } from '../types/trip'
+import type { Checkpoint, Conditions } from '../types/trip'
 
 interface Props {
   routeId: string
   checkpoint: Checkpoint
   loadLb: number
+  /** The slider's time as text, and the weather of this stretch at that time (null: none to show). */
+  slider: { time: string; conditions: Conditions | null; loading: boolean }
 }
 
-/** What the pointer shows over a stretch of a route: the weather the truck meets there. */
-export function SectorTooltip({ routeId, checkpoint, loadLb }: Props) {
+/**
+ * What the pointer shows over a stretch of a route: the weather there at the slider's
+ * time, and what the truck will meet when it gets there.
+ */
+export function SectorTooltip({ routeId, checkpoint, loadLb, slider }: Props) {
   return (
     <div className="popup">
       <p className="popup__title">
         Route {routeId} · {formatMiles(checkpoint.mile)}
       </p>
-      <p className="popup__eta">Truck passes here {formatDateTime(checkpoint.eta)}</p>
-      <p className="popup__level">
-        <RiskBadge level={checkpoint.level} />
+
+      <p className="popup__eta">At {slider.time} (slider)</p>
+      {slider.conditions ? (
+        <>
+          <p className="popup__level">
+            <RiskBadge level={slider.conditions.level} />
+          </p>
+          <CheckpointWeather conditions={slider.conditions} loadLb={loadLb} />
+        </>
+      ) : (
+        <p className="popup__note">{slider.loading ? 'Loading the weather here…' : 'No forecast is available here.'}</p>
+      )}
+
+      <p className="popup__eta popup__eta--next">Truck passes here {formatDateTime(checkpoint.eta)}</p>
+      <p className="popup__line">
+        <CheckpointWeatherLine conditions={checkpoint} />
       </p>
-      <CheckpointWeather checkpoint={checkpoint} loadLb={loadLb} />
-      <p className="popup__note">Forecast for when the truck gets here. Click to open.</p>
+      <p className="popup__note">Click to open.</p>
     </div>
   )
 }

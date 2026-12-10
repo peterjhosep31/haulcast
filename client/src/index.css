@@ -753,6 +753,20 @@ ul {
   font-weight: 600;
 }
 
+.popup__eta--next {
+  margin-top: 0.35rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--line);
+}
+
+.popup__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.6rem;
+  font-size: 0.8rem;
+}
+
 .popup__note {
   font-size: 0.8rem;
   color: var(--muted);

@@ -131,8 +131,8 @@ A free server sleeps when idle. The page asks `/api/health/` as soon as it opens
 - **Dots** are the checkpoints: the risk at the time the truck is expected to reach each one.
 - **The shaded area** is the corridor at the time on the slider. It has the same colours as the dots. Hour 0 is the current hour, and the slider starts at the departure hour when that is within the 48 hours.
 - **The truck** shows where the selected route's truck will be at the slider's time, placed on the road from the checkpoints' ETAs. **Play** runs through the 48 hours in about 10 seconds.
-- **Hovering a route** (the line or a dot) shows the weather of that stretch: wind, rain and snow with their risk levels, and the time the truck passes there. A stretch is the part of the route around one checkpoint, so it is the forecast for the hour the truck gets there, the same as the dots.
-- **Under the slider**, a strip shows the weather where the truck is at the slider's time: that of the checkpoint it is at, which holds the forecast for the hour it arrives there.
+- **Hovering a route** (the line or a dot) shows the weather under the pointer at the slider's time: wind, rain and snow with their risk levels, read from the nearest heatmap point. Below it, the weather the truck will meet at that stretch when it passes (the checkpoint's own forecast, as in the dots), so the two can be compared.
+- **Under the slider**, a strip shows the weather where the truck is at the slider's time, from the heatmap point nearest to the truck. It changes as the slider or Play moves the truck and the hour.
 - The shaded area is made of blurred circles, one per cell, each coloured by its own risk. It does not use MapLibre's `heatmap` layer, which adds up nearby points: there the colour depends on how many cells are close together, so a corridor that is uniformly High could be drawn as No Travel where routes meet.
 
 ## How the three routes are made
@@ -173,7 +173,7 @@ The response has `routes` (geometry as GeoJSON `[lon, lat]`, a risk summary and 
 { "cells": [[32.8, -96.8], [32.9, -96.9]], "start": "<heatmap.start of the plan>", "load_lb": 40000 }
 ```
 
-Returns `{start, hours, cells: [{lat, lon, index}]}`, where `index` has 49 hourly risk-index values from 0 to 1 (`floor(index × 4)` is the risk level, `null` where there is no forecast). `start` must be the current hour of the plan (at most 3 hours old).
+Returns `{start, hours, cells}`. Each cell is `{lat, lon, index, wind_mph, rain_in_hr, snow_in_hr, wind_level, rain_level, snow_level, load_rule}`, and every one of those lists has 49 values, one per hour from `start`: `index` is the risk index from 0 to 1 (`floor(index × 4)` is the risk level) that the colours are drawn from; the others are the weather behind it, the risk level of each condition, and whether the load rules raised the wind level. A value is `null` where there is no forecast. `start` must be the current hour of the plan (at most 3 hours old). A chunk of 60 cells is about 90 KB (9 KB compressed).
 
 **Weather quota.** Open-Meteo counts every cell as one call (600 a minute). So the plan only fetches the checkpoint cells, the heatmap points are chosen on the same cells, forecasts are cached for an hour, and a trip whose checkpoints would need more than 400 cells uses a coarser grid (0.2 or 0.3 degrees). Routes are cached for an hour too: asking again for the same trip does not call TomTom.
 

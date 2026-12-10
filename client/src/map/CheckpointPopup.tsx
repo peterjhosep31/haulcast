@@ -25,7 +25,7 @@ export function CheckpointPopup({ routeId, checkpoint, loadLb, position, count, 
         <RiskBadge level={checkpoint.level} />
       </p>
 
-      <CheckpointWeather checkpoint={checkpoint} loadLb={loadLb} />
+      <CheckpointWeather conditions={checkpoint} loadLb={loadLb} />
 
       <div className="popup__steps">
         {/* aria-disabled, not disabled: the button keeps the keyboard focus at the end of the route. */}

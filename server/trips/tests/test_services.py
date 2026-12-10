@@ -245,6 +245,28 @@ class PlanHeatmapTests(TestCase):
         chunk = self.chunk([(30.5, -97.0)], FakeWeather(lambda cell, when: None))
         self.assertEqual(chunk.cells[0].index, [None] * HEATMAP_HOURS)
 
+    def test_a_cell_keeps_the_weather_and_the_risk_its_index_comes_from(self):
+        def mixed(cell, when):
+            from trips.domain.risk import Weather
+
+            # Wind 40 mph (High, but Severe for a 44,000 lb load), rain and snow below every threshold.
+            return Weather(wind_mph=40, rain_in_hr=0.04, snow_in_hr=0.2)
+
+        cell = self.chunk([(30.5, -97.0)], FakeWeather(mixed), load_lb=44_000).cells[0]
+
+        self.assertEqual(len(cell.weather), HEATMAP_HOURS)
+        self.assertEqual(len(cell.risk), HEATMAP_HOURS)
+        self.assertEqual((cell.weather[3].wind_mph, cell.weather[3].rain_in_hr, cell.weather[3].snow_in_hr), (40, 0.04, 0.2))
+        risk = cell.risk[3]
+        self.assertEqual((int(risk.wind), int(risk.rain), int(risk.snow)), (3, 0, 0))
+        self.assertTrue(risk.load_rule_applied)
+        self.assertEqual(int(cell.index[3] * 4), int(risk.level))
+
+    def test_no_forecast_leaves_no_weather_and_no_risk(self):
+        cell = self.chunk([(30.5, -97.0)], FakeWeather(lambda cell, when: None)).cells[0]
+        self.assertEqual(cell.weather, [None] * HEATMAP_HOURS)
+        self.assertEqual(cell.risk, [None] * HEATMAP_HOURS)
+
     def test_a_heavy_load_raises_the_risk(self):
         def gusty(cell, when):
             from trips.domain.risk import Weather

@@ -1,11 +1,11 @@
 import { formatRate, formatWeight, formatWind } from '../lib/format'
 import { riskStyle } from '../lib/risk'
-import type { Checkpoint, RiskValue } from '../types/trip'
+import type { Conditions, RiskValue } from '../types/trip'
 import { RiskBadge } from './RiskBadge'
 
 /** Wind, rain and snow at a checkpoint, each with its risk level. */
-export function CheckpointWeather({ checkpoint, loadLb }: { checkpoint: Checkpoint; loadLb: number }) {
-  const { weather, factors } = checkpoint
+export function CheckpointWeather({ conditions, loadLb }: { conditions: Conditions; loadLb: number }) {
+  const { weather, factors } = conditions
   return (
     <>
       {weather && factors ? (
@@ -18,7 +18,7 @@ export function CheckpointWeather({ checkpoint, loadLb }: { checkpoint: Checkpoi
         <p className="popup__note">No forecast is available for this time.</p>
       )}
 
-      {checkpoint.load_rule_applied && (
+      {conditions.load_rule_applied && (
         <p className="popup__note">The wind level is raised by the rules for a {formatWeight(loadLb)} load.</p>
       )}
     </>
@@ -38,8 +38,8 @@ function Condition({ label, value, level }: { label: string; value: string; leve
 }
 
 /** The same conditions on one line, for the strip under the slider. */
-export function CheckpointWeatherLine({ checkpoint }: { checkpoint: Checkpoint }) {
-  const { weather, factors } = checkpoint
+export function CheckpointWeatherLine({ conditions }: { conditions: Conditions }) {
+  const { weather, factors } = conditions
   if (!weather || !factors) return <span className="slider__none">No forecast for this time</span>
 
   const items: { label: string; value: string; level: RiskValue }[] = [
@@ -56,7 +56,7 @@ export function CheckpointWeatherLine({ checkpoint }: { checkpoint: Checkpoint }
           {label} {value}
         </span>
       ))}
-      <RiskBadge level={checkpoint.level} />
+      <RiskBadge level={conditions.level} />
     </>
   )
 }
