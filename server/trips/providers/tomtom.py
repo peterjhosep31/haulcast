@@ -11,6 +11,7 @@ import httpx
 from django.core.cache import cache as default_cache
 
 from trips.domain.geo import LatLon, offset_midpoint
+from trips.domain.truck import STANDARD_TRUCK
 
 from .base import NoRouteFound, Place, PlaceNotFound, ProviderError, ProviderRoute
 from .http import get_json
@@ -128,7 +129,11 @@ class TomTomClient:
         params = {
             "travelMode": "truck",
             "vehicleCommercial": "true",
-            "vehicleWeight": round(load_lb * KG_PER_LB),
+            # The whole vehicle, not just the load: restrictions apply to gross weight.
+            "vehicleWeight": round(STANDARD_TRUCK.gross_weight_lb(load_lb) * KG_PER_LB),
+            "vehicleLength": round(STANDARD_TRUCK.length_m, 1),
+            "vehicleWidth": round(STANDARD_TRUCK.width_m, 2),
+            "vehicleHeight": round(STANDARD_TRUCK.height_m, 2),
             "maxAlternatives": max_alternatives,
             "departAt": _depart_at(departure),
             "instructionsType": "coded",

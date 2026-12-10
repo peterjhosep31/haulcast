@@ -111,7 +111,7 @@ cd server
 ```
 
 - `departure` must include a time zone, be no more than 5 minutes in the past and at most 7 days ahead.
-- `load_lb` is 1 to 80,000 (US federal gross weight limit); `interval_mi` is 10, 25 or 50.
+- `load_lb` is the weight of the load, 1 to 80,000 lb. Routing uses the gross weight (load + 35,000 lb for a standard tractor-trailer, 70 ft by 8.5 ft by 13.5 ft); the response flags `overweight` when that passes the 80,000 lb legal limit (a load above 45,000 lb) but still plans the trip. The risk rules use the load alone. `interval_mi` is 10, 25 or 50.
 
 The response has `routes` (geometry as GeoJSON `[lon, lat]`, a risk summary and every checkpoint with its ETA, weather and level), `recommendation` (`route_id`, `criterion` and a readable `reason`) and `heatmap` (cells every ~10 miles along the corridor, each with 49 hourly risk-index values from 0 to 1, where `floor(index × 4)` is the risk level). Risk levels are integers 0–4, named in `risk_levels`. Step timings are in the `Server-Timing` header.
 

@@ -9,9 +9,13 @@ from rest_framework import serializers
 
 from .domain.recommendation import AssessedCheckpoint, RouteSummary
 from .domain.risk import RiskLevel
+from .domain.truck import STANDARD_TRUCK
 from .services import PlannedRoute, TripPlan, TripRequest
 
-MAX_LOAD_LB = 80_000  # US federal gross weight limit
+# The load alone can go up to the legal gross limit, so the rules can be tried
+# with very heavy loads; a load that makes the truck overweight is flagged in
+# the response (`overweight`), not rejected.
+MAX_LOAD_LB = STANDARD_TRUCK.legal_gross_limit_lb
 INTERVALS_MI = (10, 25, 50)
 DEPARTURE_GRACE = timedelta(minutes=5)
 MAX_DEPARTURE_AHEAD = timedelta(days=7)
@@ -68,6 +72,9 @@ def plan_to_dict(plan: TripPlan) -> dict[str, Any]:
         "destination": _place(plan.destination),
         "departure": _iso(request.departure),
         "load_lb": request.load_lb,
+        "gross_weight_lb": STANDARD_TRUCK.gross_weight_lb(request.load_lb),
+        "overweight": STANDARD_TRUCK.is_overweight(request.load_lb),
+        "max_legal_load_lb": STANDARD_TRUCK.max_legal_load_lb,
         "interval_mi": request.interval_mi,
         "risk_levels": [
             {"value": int(level), "key": _level_key(level), "label": level.label} for level in RiskLevel

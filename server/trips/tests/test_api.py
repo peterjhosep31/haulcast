@@ -48,9 +48,10 @@ class PlanEndpointTests(SimpleTestCase):
         data = response.json()
         self.assertEqual(
             set(data),
-            {"origin", "destination", "departure", "load_lb", "interval_mi", "risk_levels",
-             "routes", "recommendation", "heatmap"},
+            {"origin", "destination", "departure", "load_lb", "gross_weight_lb", "overweight",
+             "max_legal_load_lb", "interval_mi", "risk_levels", "routes", "recommendation", "heatmap"},
         )
+        self.assertEqual((data["gross_weight_lb"], data["overweight"]), (75_000, False))
         self.assertEqual([r["id"] for r in data["routes"]], ["A", "B", "C"])
         self.assertEqual(data["risk_levels"][4], {"value": 4, "key": "no_travel", "label": "No Travel"})
         self.assertEqual(data["recommendation"]["route_id"], "B")
@@ -68,6 +69,11 @@ class PlanEndpointTests(SimpleTestCase):
         self.assertEqual(set(checkpoint["weather"]), {"wind_mph", "rain_in_hr", "snow_in_hr"})
 
         self.assertIn("routes;dur=", response["Server-Timing"])
+
+    def test_overweight_is_flagged_not_rejected(self):
+        data = self.post(valid_body(load_lb=45_001)).json()
+        self.assertEqual((data["gross_weight_lb"], data["overweight"]), (80_001, True))
+        self.assertEqual(data["max_legal_load_lb"], 45_000)
 
     def test_missing_fields(self):
         response = self.post({})

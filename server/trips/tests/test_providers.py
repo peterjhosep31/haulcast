@@ -198,7 +198,12 @@ class TomTomRoutesTests(TestCase):
         self.assertEqual(len(self.requests), 1)
         params = self.requests[0].url.params
         self.assertEqual(params["travelMode"], "truck")
-        self.assertEqual(params["vehicleWeight"], "18144")
+        # Gross weight: 40,000 lb load + 35,000 lb tractor-trailer = 75,000 lb.
+        self.assertEqual(params["vehicleWeight"], "34019")
+        self.assertEqual(
+            (params["vehicleLength"], params["vehicleWidth"], params["vehicleHeight"]),
+            ("21.3", "2.59", "4.11"),
+        )
         self.assertEqual(params["maxAlternatives"], "2")
         self.assertTrue(params["departAt"].endswith("Z"))
 
