@@ -79,6 +79,8 @@ The first time the map is opened the base map tiles take a few seconds to load; 
 | `TOMTOM_BASE_URL` | `https://api.tomtom.com` | |
 | `OPEN_METEO_BASE_URL` | `https://api.open-meteo.com/v1` | Open-Meteo needs no key |
 | `PLAN_RATE_LIMIT` | `20/min` | Trip plans allowed per client IP |
+| `PREVIEW_RATE_LIMIT` | `40/min` | First-route previews allowed per client IP |
+| `HEATMAP_RATE_LIMIT` | `60/min` | Heatmap chunks allowed per client IP |
 
 **Client** (`client/.env.local`)
 
@@ -95,7 +97,13 @@ cd client && npm test                           # formats, route comparison, tru
 
 ## The map and the forecast slider
 
-The weather is requested **once**, with the trip: the response carries a risk index (0 to 1) for each weather cell along the corridor, for each of the next 48 hours. Moving the slider does not call the server.
+A trip arrives in three steps, so the screen fills in instead of waiting for everything:
+
+1. **Preview** (about 2 s): the provider's best route is drawn as soon as it is known.
+2. **Plan** (about 5 s): the three routes, their checkpoints, risk and the recommendation.
+3. **Heatmap** (about 1 s more): a risk index (0 to 1) for each weather cell along the corridor, for each of the next 48 hours, in chunks of up to 60 cells, the recommended route's first. The slider works from the moment the plan arrives; the colours fill in as the chunks do. Moving the slider never calls the server.
+
+A free server sleeps when idle. The page asks `/api/health/` as soon as it opens, shows "Waking up the server" while it takes long to answer (about a minute), and sends the trip by itself when it is ready.
 
 - **Dots** are the checkpoints: the risk at the time the truck is expected to reach each one.
 - **The shaded area** is the corridor at the time on the slider. It has the same colours as the dots. Hour 0 is the current hour, and the slider starts at the departure hour when that is within the 48 hours.
@@ -107,9 +115,11 @@ The weather is requested **once**, with the trip: the response carries a risk in
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/health/` | Returns `{"status": "ok"}` |
-| POST | `/api/trips/plan/` | Plans a trip: 3 routes, checkpoints with ETA, weather and risk, the recommendation and a 0–48 h heatmap |
+| POST | `/api/trips/preview/` | The provider's best route only (it becomes route A of the plan) |
+| POST | `/api/trips/plan/` | Plans a trip: 3 routes, checkpoints with ETA, weather and risk, the recommendation, and where the heatmap has points |
+| POST | `/api/trips/heatmap/` | The 0–48 h risk of up to 60 of those points |
 
-### `POST /api/trips/plan/`
+### `POST /api/trips/plan/` (and `/preview/`, which takes the same body)
 
 ```json
 {
@@ -124,7 +134,17 @@ The weather is requested **once**, with the trip: the response carries a risk in
 - `departure` must include a time zone, be no more than 5 minutes in the past and at most 7 days ahead.
 - `load_lb` is the weight of the load, 1 to 80,000 lb. Routing uses the gross weight (load + 35,000 lb for a standard tractor-trailer, 70 ft by 8.5 ft by 13.5 ft); the response flags `overweight` when that passes the 80,000 lb legal limit (a load above 45,000 lb) but still plans the trip. The risk rules use the load alone. `interval_mi` is 10, 25 or 50.
 
-The response has `routes` (geometry as GeoJSON `[lon, lat]`, a risk summary and every checkpoint with its ETA, weather and level), `recommendation` (`route_id`, `criterion` and a readable `reason`) and `heatmap` (cells every ~10 miles along the corridor, each with 49 hourly risk-index values from 0 to 1, where `floor(index × 4)` is the risk level). Risk levels are integers 0–4, named in `risk_levels`. Step timings are in the `Server-Timing` header.
+The response has `routes` (geometry as GeoJSON `[lon, lat]`, a risk summary and every checkpoint with its ETA, weather and level), `recommendation` (`route_id`, `criterion` and a readable `reason`) and `heatmap` (`start`, `hours`, `spacing_mi` and `cells`: the points `{lat, lon}` every 10–12.5 miles along the corridor, or every 25–50 on long trips, the recommended route's first). Risk levels are integers 0–4, named in `risk_levels`. Step timings are in the `Server-Timing` header.
+
+### `POST /api/trips/heatmap/`
+
+```json
+{ "cells": [[32.8, -96.8], [32.9, -96.9]], "start": "<heatmap.start of the plan>", "load_lb": 40000 }
+```
+
+Returns `{start, hours, cells: [{lat, lon, index}]}`, where `index` has 49 hourly risk-index values from 0 to 1 (`floor(index × 4)` is the risk level, `null` where there is no forecast). `start` must be the current hour of the plan (at most 3 hours old).
+
+**Weather quota.** Open-Meteo counts every cell as one call (600 a minute). So the plan only fetches the checkpoint cells, the heatmap points are chosen on the same cells, forecasts are cached for an hour, and a trip whose checkpoints would need more than 400 cells uses a coarser grid (0.2 or 0.3 degrees). Routes are cached for an hour too: asking again for the same trip does not call TomTom.
 
 Errors always look like `{"error": {"code", "message", "field"?, "fields"?}}`:
 
@@ -134,5 +154,6 @@ Errors always look like `{"error": {"code", "message", "field"?, "fields"?}}`:
 | 422 | `place_not_found` | Origin or destination cannot be found (`field` says which) |
 | 422 | `same_place` | Origin and destination are the same place |
 | 422 | `no_route` | No truck route between the places |
-| 429 | `rate_limited` | More than 20 plans per minute from one client |
-| 502 | `provider_unavailable` | TomTom or Open-Meteo failed |
+| 429 | `rate_limited` | Too many requests from one client |
+| 502 | `provider_unavailable` | TomTom or Open-Meteo failed or took too long |
+| 503 | `weather_limit` | Open-Meteo's request quota is used up; `Retry-After: 60`. The client waits and continues the heatmap by itself |

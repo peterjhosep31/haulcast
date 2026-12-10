@@ -63,9 +63,23 @@ def simplify(points: list[LatLon], tolerance_deg: float) -> list[LatLon]:
         start, end = stack.pop()
         if end - start < 2:
             continue
+        # The distance from each point to the segment start-end, written out in
+        # the loop: a 3,000-mile route runs it a million times, and a function
+        # call per point made this the slowest step of planning a trip.
+        ax, ay = points[start]
+        dx, dy = points[end][0] - ax, points[end][1] - ay
+        length_sq = dx * dx + dy * dy
         farthest, farthest_sq = start, -1.0
         for i in range(start + 1, end):
-            distance_sq = _segment_distance_sq(points[i], points[start], points[end])
+            px, py = points[i][0] - ax, points[i][1] - ay
+            if length_sq:
+                t = (px * dx + py * dy) / length_sq
+                if t > 0:
+                    if t > 1:
+                        t = 1.0
+                    px -= t * dx
+                    py -= t * dy
+            distance_sq = px * px + py * py
             if distance_sq > farthest_sq:
                 farthest, farthest_sq = i, distance_sq
         if farthest_sq > tolerance_sq:
@@ -73,17 +87,6 @@ def simplify(points: list[LatLon], tolerance_deg: float) -> list[LatLon]:
             stack.append((start, farthest))
             stack.append((farthest, end))
     return [point for point, kept in zip(points, keep) if kept]
-
-
-def _segment_distance_sq(p: LatLon, a: LatLon, b: LatLon) -> float:
-    dx, dy = b[0] - a[0], b[1] - a[1]
-    length_sq = dx * dx + dy * dy
-    if length_sq == 0:
-        t = 0.0
-    else:
-        t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length_sq))
-    ex, ey = a[0] + t * dx - p[0], a[1] + t * dy - p[1]
-    return ex * ex + ey * ey
 
 
 def offset_midpoint(points: list[LatLon], fraction: float) -> LatLon:

@@ -1,4 +1,4 @@
-import type { Heatmap, LngLat, Route } from '../types/trip'
+import type { HeatmapCell, LngLat, Route, TripPreview } from '../types/trip'
 
 // Minimal GeoJSON types, so the app does not depend on @types/geojson.
 export type Collection<G, P> = {
@@ -23,6 +23,20 @@ export function routesGeoJson(routes: Route[]): Collection<LineGeometry, RoutePr
   }
 }
 
+/** The preview route, drawn alone while the plan is worked out. */
+export function previewGeoJson(preview: TripPreview): Collection<LineGeometry, RouteProps> {
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: preview.route.geometry },
+        properties: { id: preview.route.id },
+      },
+    ],
+  }
+}
+
 export function checkpointsGeoJson(routes: Route[]): Collection<PointGeometry, CheckpointProps> {
   return {
     type: 'FeatureCollection',
@@ -40,12 +54,17 @@ export type Bounds = [sw: LngLat, ne: LngLat]
 
 /** The box holding every route, or null when there is nothing to show. */
 export function routesBounds(routes: Route[]): Bounds | null {
+  return linesBounds(routes.map((route) => route.geometry))
+}
+
+/** The box holding every point of the lines, or null when there are none. */
+export function linesBounds(lines: LngLat[][]): Bounds | null {
   let west = Infinity
   let south = Infinity
   let east = -Infinity
   let north = -Infinity
-  for (const route of routes) {
-    for (const [lng, lat] of route.geometry) {
+  for (const line of lines) {
+    for (const [lng, lat] of line) {
       west = Math.min(west, lng)
       east = Math.max(east, lng)
       south = Math.min(south, lat)
@@ -95,10 +114,10 @@ function nearestDistanceSq(point: LngLat, points: LngLat[]): number {
 }
 
 /** The heatmap as points with one property per hour: `h0` ... `h48`. Hours with no forecast are left out. */
-export function heatmapGeoJson(heatmap: Heatmap): Collection<PointGeometry, Record<string, number>> {
+export function heatmapGeoJson(cells: HeatmapCell[]): Collection<PointGeometry, Record<string, number>> {
   return {
     type: 'FeatureCollection',
-    features: heatmap.cells.map((cell) => ({
+    features: cells.map((cell) => ({
       type: 'Feature' as const,
       geometry: { type: 'Point' as const, coordinates: [cell.lon, cell.lat] as LngLat },
       properties: Object.fromEntries(
@@ -108,8 +127,8 @@ export function heatmapGeoJson(heatmap: Heatmap): Collection<PointGeometry, Reco
   }
 }
 
-/** The average latitude of the heatmap cells, to size its circles in miles. */
-export function heatmapLatitude(heatmap: Heatmap): number {
-  if (heatmap.cells.length === 0) return 39
-  return heatmap.cells.reduce((sum, cell) => sum + cell.lat, 0) / heatmap.cells.length
+/** The average latitude of the heatmap points, to size its circles in miles. */
+export function heatmapLatitude(cells: { lat: number }[]): number {
+  if (cells.length === 0) return 39
+  return cells.reduce((sum, cell) => sum + cell.lat, 0) / cells.length
 }

@@ -1,4 +1,5 @@
-// Shapes of POST /api/trips/plan/ (see the README). Times are ISO 8601 in UTC.
+// Shapes of the trip API (see the README): /api/trips/preview/, /plan/ and /heatmap/.
+// Times are ISO 8601 in UTC.
 
 export type RiskValue = 0 | 1 | 2 | 3 | 4
 export type LevelKey = 'low' | 'moderate' | 'high' | 'severe' | 'no_travel'
@@ -56,16 +57,45 @@ export interface Recommendation {
   excluded: string[]
 }
 
-export interface HeatmapCell {
+/** Where the heatmap has a point. The plan lists them; their values arrive in chunks. */
+export interface HeatmapPosition {
   lat: number
   lon: number
+}
+
+export interface HeatmapCell extends HeatmapPosition {
+  /** Risk index 0-1 for each hour from the heatmap's start; null where there is no forecast. */
   index: (number | null)[]
 }
 
 export interface Heatmap {
   start: string
   hours: number
+  /** Miles between points along the routes: the circles are sized from it. */
+  spacing_mi: number
+  /** The recommended route's points first. */
+  cells: HeatmapPosition[]
+}
+
+/** One chunk of POST /api/trips/heatmap/. */
+export interface HeatmapChunk {
+  start: string
+  hours: number
   cells: HeatmapCell[]
+}
+
+/** The first route of a trip, from POST /api/trips/preview/, shown while the plan is worked out. */
+export interface TripPreview {
+  origin: Place
+  destination: Place
+  departure: string
+  route: {
+    id: string
+    distance_mi: number
+    duration_s: number
+    arrival: string
+    geometry: LngLat[]
+  }
 }
 
 export interface TripPlan {

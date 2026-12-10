@@ -30,6 +30,39 @@ class GeoTests(TestCase):
         self.assertAlmostEqual(distances[1], 10, delta=0.05)
         self.assertAlmostEqual(distances[2], 30, delta=0.05)
 
+    def test_simplify_matches_a_plain_implementation_on_a_jagged_line(self):
+        def distance_sq(p, a, b):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            length_sq = dx * dx + dy * dy
+            t = 0.0 if length_sq == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length_sq))
+            return (a[0] + t * dx - p[0]) ** 2 + (a[1] + t * dy - p[1]) ** 2
+
+        def plain(points, tolerance):
+            keep = {0, len(points) - 1}
+            stack = [(0, len(points) - 1)]
+            while stack:
+                start, end = stack.pop()
+                if end - start < 2:
+                    continue
+                far = max(range(start + 1, end), key=lambda i: distance_sq(points[i], points[start], points[end]))
+                if distance_sq(points[far], points[start], points[end]) > tolerance**2:
+                    keep.add(far)
+                    stack += [(start, far), (far, end)]
+            return [points[i] for i in sorted(keep)]
+
+        line = [(30 + i * 0.01, -97 + 0.02 * ((i * 7919) % 13 - 6) / 6) for i in range(600)]
+        line += [line[-1], line[-1]]  # repeated end points: a zero-length stretch
+        for tolerance in (0.001, 0.01, 0.1):
+            with self.subTest(tolerance=tolerance):
+                self.assertEqual(simplify(line, tolerance), plain(line, tolerance))
+
+    def test_a_given_cumulative_gives_the_same_checkpoints(self):
+        points = [north(m) for m in range(0, 101, 5)]
+        self.assertEqual(
+            sample_checkpoints(points, 25, DEPARTURE, 7000, cumulative=cumulative_mi(points)),
+            sample_checkpoints(points, 25, DEPARTURE, 7000),
+        )
+
     def test_simplify(self):
         straight = [north(m) for m in range(101)]
         self.assertEqual(simplify(straight, 0.001), [straight[0], straight[-1]])

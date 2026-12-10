@@ -1,6 +1,11 @@
 import { Suspense, lazy, useState } from 'react'
+import { MapBoundary } from './components/MapBoundary'
+import { PlanStatus } from './components/PlanStatus'
+import { PreviewCard } from './components/PreviewCard'
 import { Results } from './components/Results'
 import { TripForm } from './components/TripForm'
+import { useHeatmap } from './hooks/useHeatmap'
+import { useServerStatus } from './hooks/useServerStatus'
 import { useTripPlan } from './hooks/useTripPlan'
 import type { CheckpointRef, TripPlan } from './types/trip'
 
@@ -8,7 +13,12 @@ import type { CheckpointRef, TripPlan } from './types/trip'
 const TripMap = lazy(() => import('./map/TripMap'))
 
 function App() {
-  const { status, plan, error, submit } = useTripPlan()
+  const server = useServerStatus()
+  const { status, plan: lastPlan, preview, error, submit, cancel } = useTripPlan(server)
+
+  // A new trip's first route replaces the previous plan on screen as soon as it arrives.
+  const plan = preview ? null : lastPlan
+  const heatmap = useHeatmap(plan)
 
   // Choices belong to one plan: they are dropped when a new plan arrives.
   const [choice, setChoice] = useState<{ plan: TripPlan; id: string } | null>(null)
@@ -37,12 +47,19 @@ function App() {
 
         <TripForm loading={loading} serverError={error} onSubmit={submit} />
 
-        <div className="status" role="status" aria-live="polite">
-          {loading && 'Planning your trip: finding routes and checking the forecast along each one. This can take up to 10 seconds.'}
-        </div>
+        <PlanStatus loading={loading} server={server.status} preview={preview} onCancel={cancel} />
 
-        {plan && <Results plan={plan} selectedId={selectedId} onSelect={selectRoute} stale={loading} />}
-        {!plan && !loading && (
+        {preview && <PreviewCard preview={preview} />}
+        {plan && (
+          <Results
+            plan={plan}
+            selectedId={selectedId}
+            onSelect={selectRoute}
+            onOpenCheckpoint={openCheckpoint}
+            stale={loading}
+          />
+        )}
+        {!plan && !preview && !loading && (
           <p className="empty">
             Enter a trip and Haulcast will compare three truck routes by weather risk and travel time.
           </p>
@@ -50,15 +67,19 @@ function App() {
       </aside>
 
       <main className="stage" aria-label="Map">
-        <Suspense fallback={<div className="map map--loading">Loading map…</div>}>
-          <TripMap
-            plan={plan}
-            selectedId={selectedId}
-            onSelectRoute={selectRoute}
-            open={open}
-            onOpenCheckpoint={openCheckpoint}
-          />
-        </Suspense>
+        <MapBoundary>
+          <Suspense fallback={<div className="map map--loading">Loading map…</div>}>
+            <TripMap
+              plan={plan}
+              preview={preview}
+              heatmap={heatmap}
+              selectedId={selectedId}
+              onSelectRoute={selectRoute}
+              open={open}
+              onOpenCheckpoint={openCheckpoint}
+            />
+          </Suspense>
+        </MapBoundary>
       </main>
     </div>
   )

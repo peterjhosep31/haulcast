@@ -5,12 +5,14 @@ from django.core.cache import cache
 from django.test import SimpleTestCase
 from django.utils import timezone
 
-from trips.providers.base import PlaceNotFound, ProviderError
-from trips.views import PlanRateThrottle
+from trips.providers.base import PlaceNotFound, ProviderError, WeatherLimitReached
+from trips.views import HeatmapRateThrottle, PlanRateThrottle, PreviewRateThrottle
 
 from .fakes import FakeRouter, FakeWeather
 
 URL = "/api/trips/plan/"
+PREVIEW_URL = "/api/trips/preview/"
+HEATMAP_URL = "/api/trips/heatmap/"
 
 
 def valid_body(**overrides):
@@ -56,6 +58,10 @@ class PlanEndpointTests(SimpleTestCase):
         self.assertEqual(data["risk_levels"][4], {"value": 4, "key": "no_travel", "label": "No Travel"})
         self.assertEqual(data["recommendation"]["route_id"], "B")
         self.assertEqual(data["heatmap"]["hours"], 49)
+        # The plan only says where the heatmap has points; their values come in chunks.
+        self.assertEqual(data["heatmap"]["spacing_mi"], 12.5)
+        self.assertTrue(data["heatmap"]["cells"])
+        self.assertTrue(all(set(cell) == {"lat", "lon"} for cell in data["heatmap"]["cells"]))
 
         route = data["routes"][0]
         self.assertEqual(route["geometry"][0], [-97.0, 30.0])  # GeoJSON order: [lon, lat]
@@ -131,3 +137,135 @@ class PlanEndpointTests(SimpleTestCase):
             response = self.post(valid_body())
         self.assertError(response, 429, "rate_limited")
         self.assertIn("Retry-After", response)
+
+
+class PreviewEndpointTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.router, self.weather = FakeRouter(), FakeWeather()
+        patcher = mock.patch("trips.views.default_providers", lambda: (self.router, self.weather))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def post(self, body):
+        return self.client.post(PREVIEW_URL, body, content_type="application/json")
+
+    def test_preview(self):
+        response = self.post(valid_body())
+
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(set(data), {"origin", "destination", "departure", "route"})
+        self.assertEqual(set(data["route"]), {"id", "distance_mi", "duration_s", "arrival", "geometry"})
+        self.assertEqual(data["route"]["id"], "A")
+        self.assertEqual(data["route"]["geometry"][0], [-97.0, 30.0])
+        self.assertIn("routes;dur=", response["Server-Timing"])
+        # The preview never asks for weather.
+        self.assertEqual(self.weather.calls, [])
+
+    def test_same_validation_as_the_plan(self):
+        response = self.post(valid_body(load_lb=0))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("load_lb", response.json()["error"]["fields"])
+
+    def test_place_not_found(self):
+        self.router = FakeRouter(errors={"Origin": PlaceNotFound('No place found for "Origin".')})
+        response = self.post(valid_body())
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["field"], "origin")
+
+    def test_has_its_own_rate_limit(self):
+        with mock.patch.object(PreviewRateThrottle, "THROTTLE_RATES", {"preview": "1/min"}):
+            self.post(valid_body())
+            response = self.post(valid_body())
+        self.assertEqual(response.status_code, 429)
+        # ...and does not use up the plan's.
+        self.assertEqual(self.client.post(URL, valid_body(), content_type="application/json").status_code, 200)
+
+
+def heatmap_body(**overrides):
+    body = {
+        "cells": [[30.5, -97.0], [30.6, -97.0]],
+        "start": timezone.now().replace(minute=0, second=0, microsecond=0).isoformat(),
+        "load_lb": 40_000,
+    }
+    body.update(overrides)
+    return body
+
+
+class HeatmapEndpointTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.router, self.weather = FakeRouter(), FakeWeather()
+        patcher = mock.patch("trips.views.default_providers", lambda: (self.router, self.weather))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def post(self, body):
+        return self.client.post(HEATMAP_URL, body, content_type="application/json")
+
+    def test_chunk(self):
+        response = self.post(heatmap_body())
+
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(set(data), {"start", "hours", "cells"})
+        self.assertEqual(data["hours"], 49)
+        self.assertEqual([(c["lat"], c["lon"]) for c in data["cells"]], [(30.5, -97.0), (30.6, -97.0)])
+        self.assertEqual(len(data["cells"][0]["index"]), 49)
+        self.assertIn("weather;dur=", response["Server-Timing"])
+
+    def test_invalid_values(self):
+        cases = {
+            "cells": [[], [[1, 2, 3]], [[95, 0]], [[0, 200]], [[1, "x"]], [[30.5, -97.0]] * 61, "all"],
+            "load_lb": [0, 80_001, "heavy"],
+            "start": [
+                "now",
+                "2026-12-11T14:00:00",  # no time zone
+                (timezone.now() - timedelta(hours=5)).isoformat(),
+                (timezone.now() + timedelta(hours=5)).isoformat(),
+            ],
+        }
+        for field_name, values in cases.items():
+            for value in values:
+                with self.subTest(field=field_name, value=value):
+                    response = self.post(heatmap_body(**{field_name: value}))
+                    self.assertEqual(response.status_code, 400, response.content)
+                    self.assertIn(field_name, response.json()["error"]["fields"])
+
+    def test_missing_fields(self):
+        response = self.post({})
+        self.assertEqual(set(response.json()["error"]["fields"]), {"cells", "start", "load_lb"})
+
+    def test_weather_limit_says_when_to_retry(self):
+        self.weather = FakeWeather(error=WeatherLimitReached("The weather service has reached its request limit.", 429))
+        response = self.post(heatmap_body())
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["code"], "weather_limit")
+        self.assertEqual(response["Retry-After"], "60")
+
+    def test_weather_outage(self):
+        self.weather = FakeWeather(error=ProviderError("Open-Meteo is unavailable right now.", 503))
+        response = self.post(heatmap_body())
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (502, "provider_unavailable"))
+
+    def test_has_its_own_rate_limit(self):
+        with mock.patch.object(HeatmapRateThrottle, "THROTTLE_RATES", {"heatmap": "2/min"}):
+            self.post(heatmap_body())
+            self.post(heatmap_body())
+            response = self.post(heatmap_body())
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (429, "rate_limited"))
+
+    def test_get_is_not_allowed(self):
+        self.assertEqual(self.client.get(HEATMAP_URL).status_code, 405)
+
+
+class CompressionTests(SimpleTestCase):
+    def test_a_plan_is_gzipped_when_the_browser_accepts_it(self):
+        cache.clear()
+        with mock.patch("trips.views.default_providers", lambda: (FakeRouter(), FakeWeather())):
+            response = self.client.post(
+                URL, valid_body(), content_type="application/json", headers={"Accept-Encoding": "gzip"}
+            )
+        self.assertEqual(response["Content-Encoding"], "gzip")

@@ -2,10 +2,19 @@ from datetime import UTC, datetime, timedelta
 from unittest import TestCase
 
 from trips.domain.risk import RiskLevel, Weather
-from trips.providers.base import PlaceNotFound, ProviderError
-from trips.services import HEATMAP_HOURS, TripError, TripRequest, plan_trip
+from trips.providers.base import PlaceNotFound, ProviderError, WeatherLimitReached
+from trips.providers.openmeteo import cell_of
+from trips.services import (
+    HEATMAP_HOURS,
+    HeatmapRequest,
+    TripError,
+    TripRequest,
+    plan_heatmap,
+    plan_trip,
+    preview_trip,
+)
 
-from .fakes import ORIGIN, FakeRouter, FakeWeather, calm, straight_route
+from .fakes import DESTINATION, ORIGIN, FakeRouter, FakeWeather, calm, straight_route
 
 NOW = datetime(2026, 12, 10, 8, 20, tzinfo=UTC)
 REQUEST = TripRequest(
@@ -61,26 +70,66 @@ class PlanTripTests(TestCase):
         self.assertTrue(all(c.level is None for c in route_c.checkpoints))
         self.assertAlmostEqual(route_c.summary.unknown_mi, 100, delta=0.5)
 
-    def test_one_weather_call_covers_checkpoints_heatmap_and_48_hours(self):
+    def test_one_weather_call_covers_only_the_checkpoints_for_48_hours(self):
         weather = FakeWeather()
-        self.plan(weather=weather)
+        plan = self.plan(weather=weather)
 
         self.assertEqual(len(weather.calls), 1)
-        _, start, end = weather.calls[0]
+        cells, start, end = weather.calls[0]
         self.assertEqual(start, datetime(2026, 12, 10, 8, 0, tzinfo=UTC))
         self.assertGreaterEqual(end, start + timedelta(hours=HEATMAP_HOURS - 1))
+        # 3 routes x 5 checkpoints: the heatmap's own points are not fetched by the plan.
+        self.assertEqual(cells, 15)
+        self.assertGreater(len(plan.heatmap_points), 0)
 
-    def test_heatmap(self):
-        plan = self.plan(weather=FakeWeather(storm_on_route_a))
-        cells = plan.heatmap_cells
+    def test_heatmap_points(self):
+        plan = self.plan()
 
         self.assertEqual(plan.heatmap_start, datetime(2026, 12, 10, 8, 0, tzinfo=UTC))
-        self.assertEqual(len({(c.lat, c.lon) for c in cells}), len(cells))
-        self.assertTrue(all(len(c.index) == HEATMAP_HOURS for c in cells))
-        stormy = [c for c in cells if c.lon == -97.0]
-        calm_cells = [c for c in cells if c.lon != -97.0]
-        self.assertTrue(stormy and all(v >= 0.75 for c in stormy for v in c.index))
-        self.assertTrue(all(v < 0.25 for c in calm_cells for v in c.index))
+        self.assertEqual(plan.heatmap_spacing_mi, 12.5)
+        self.assertEqual(len(set(plan.heatmap_points)), len(plan.heatmap_points))
+        self.assertEqual({lon for _, lon in plan.heatmap_points}, {-97.0, -98.0, -99.0})
+
+    def test_the_recommended_routes_points_come_first(self):
+        routes = [straight_route(-97.0, 5000), straight_route(-98.0, 6000), straight_route(-99.0, 7000)]
+        plan = self.plan(router=FakeRouter(routes=routes), weather=FakeWeather(storm_on_route_a))
+
+        self.assertEqual(plan.recommendation.ranking, ["B", "C", "A"])
+        order = []
+        for _, lon in plan.heatmap_points:
+            if lon not in order:
+                order.append(lon)
+        self.assertEqual(order, [-98.0, -99.0, -97.0])
+
+    def test_a_long_trip_has_a_sparser_heatmap(self):
+        # 3 x 1,000 miles every 12.5 miles would be ~240 cells: over the 200 limit.
+        routes = [straight_route(lon, 60_000, miles=1000) for lon in (-97.0, -98.0, -99.0)]
+        plan = self.plan(router=FakeRouter(routes=routes, places={"Origin": ORIGIN, "Destination": DESTINATION}))
+
+        self.assertEqual(plan.heatmap_spacing_mi, 25.0)
+        self.assertLessEqual(len(plan.heatmap_points), 200)
+
+    def test_a_very_long_trip_every_10_miles_uses_a_coarser_grid(self):
+        routes = [straight_route(lon, 80_000, miles=1500) for lon in (-97.0, -98.0, -99.0)]
+        weather = FakeWeather()
+        request = TripRequest("Origin", "Destination", REQUEST.departure, 20_000, interval_mi=10)
+        far = FakeRouter(routes=routes)
+        self.plan(router=far, weather=weather, request=request)
+
+        # ~450 cells on the 0.1 grid, over the 400 limit; the 0.2 grid fits.
+        self.assertEqual(weather.cell_degs, [0.2])
+        self.assertLessEqual(weather.calls[0][0], 400)
+
+    def test_a_short_trip_keeps_the_fine_grid(self):
+        weather = FakeWeather()
+        self.plan(weather=weather)
+        self.assertEqual(weather.cell_degs, [0.1])
+
+    def test_checkpoints_are_found_on_the_grid_they_were_fetched_with(self):
+        routes = [straight_route(lon, 80_000, miles=1500) for lon in (-97.0, -98.0, -99.0)]
+        request = TripRequest("Origin", "Destination", REQUEST.departure, 20_000, interval_mi=10)
+        plan = self.plan(router=FakeRouter(routes=routes), request=request)
+        self.assertTrue(all(c.level is not None for route in plan.routes for c in route.checkpoints))
 
     def test_geometry_is_simplified_for_drawing(self):
         route = self.plan().routes[0]
@@ -125,3 +174,106 @@ class PlanTripTests(TestCase):
         with self.assertRaises(TripError) as ctx:
             self.plan(router=FakeRouter(routes=[]))
         self.assertEqual(ctx.exception.code, "no_route")
+
+
+class PreviewTripTests(TestCase):
+    def test_the_first_route_is_route_a(self):
+        preview = preview_trip(REQUEST, FakeRouter())
+
+        self.assertEqual(preview.route.id, "A")
+        self.assertEqual(preview.route.distance_mi, 100)
+        self.assertEqual(preview.route.arrival, REQUEST.departure + timedelta(seconds=6500))
+        self.assertEqual(len(preview.route.geometry), 2)
+        self.assertEqual((preview.origin, preview.destination), (ORIGIN, DESTINATION))
+        self.assertEqual(set(preview.timings_ms), {"geocode", "routes"})
+
+    def test_matches_route_a_of_the_plan(self):
+        preview = preview_trip(REQUEST, FakeRouter())
+        route_a = plan_trip(REQUEST, FakeRouter(), FakeWeather(), now=NOW).routes[0]
+        self.assertEqual(
+            (preview.route.distance_mi, preview.route.duration_s, preview.route.geometry),
+            (route_a.distance_mi, route_a.duration_s, route_a.geometry),
+        )
+
+    def test_errors_are_the_same_as_the_plans(self):
+        cases = [
+            (FakeRouter(errors={"Destination": PlaceNotFound("No place.")}), "place_not_found"),
+            (FakeRouter(places={"Origin": ORIGIN, "Destination": ORIGIN}), "same_place"),
+            (FakeRouter(route_error=ProviderError("TomTom is unavailable right now.", 503)), "provider_unavailable"),
+        ]
+        for router, code in cases:
+            with self.subTest(code=code), self.assertRaises(TripError) as ctx:
+                preview_trip(REQUEST, router)
+            self.assertEqual(ctx.exception.code, code)
+
+
+class PlanHeatmapTests(TestCase):
+    START = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
+
+    def chunk(self, cells, weather=None, load_lb=20_000):
+        return plan_heatmap(HeatmapRequest(cells, self.START, load_lb), weather or FakeWeather(storm_on_route_a))
+
+    def test_risk_for_every_hour(self):
+        chunk = self.chunk([(30.5, -97.0), (30.5, -98.0)])
+
+        self.assertEqual(chunk.start, self.START)
+        self.assertEqual([(c.lat, c.lon) for c in chunk.cells], [(30.5, -97.0), (30.5, -98.0)])
+        stormy, quiet = chunk.cells
+        self.assertEqual(len(stormy.index), HEATMAP_HOURS)
+        self.assertTrue(all(v >= 0.75 for v in stormy.index))
+        self.assertTrue(all(v < 0.25 for v in quiet.index))
+
+    def test_same_values_as_the_plan_used_to_give(self):
+        plan = plan_trip(REQUEST, FakeRouter(), FakeWeather(storm_on_route_a), now=NOW)
+        chunk = self.chunk(plan.heatmap_points[:30])
+        self.assertEqual(len(chunk.cells), len(plan.heatmap_points[:30]))
+        self.assertTrue(all(len(c.index) == HEATMAP_HOURS for c in chunk.cells))
+
+    def test_one_request_to_the_weather_service_for_the_whole_chunk(self):
+        weather = FakeWeather()
+        self.chunk([(30.5 + i * 0.1, -97.0) for i in range(20)], weather)
+        self.assertEqual(len(weather.calls), 1)
+        _, start, end = weather.calls[0]
+        self.assertEqual(end - start, timedelta(hours=HEATMAP_HOURS - 1))
+
+    def test_points_are_snapped_and_repeats_dropped(self):
+        chunk = self.chunk([(30.52, -97.01), (30.48, -96.99)])
+        self.assertEqual([(c.lat, c.lon) for c in chunk.cells], [(30.5, -97.0)])
+
+    def test_the_start_is_rounded_to_the_hour(self):
+        request = HeatmapRequest([(30.5, -97.0)], self.START + timedelta(minutes=25), 20_000)
+        self.assertEqual(plan_heatmap(request, FakeWeather()).start, self.START)
+
+    def test_missing_forecast_is_none(self):
+        chunk = self.chunk([(30.5, -97.0)], FakeWeather(lambda cell, when: None))
+        self.assertEqual(chunk.cells[0].index, [None] * HEATMAP_HOURS)
+
+    def test_a_heavy_load_raises_the_risk(self):
+        def gusty(cell, when):
+            from trips.domain.risk import Weather
+
+            return Weather(wind_mph=40, rain_in_hr=0, snow_in_hr=0)
+
+        light = self.chunk([(30.5, -97.0)], FakeWeather(gusty), load_lb=10_000).cells[0].index[0]
+        heavy = self.chunk([(30.5, -97.0)], FakeWeather(gusty), load_lb=44_000).cells[0].index[0]
+        self.assertGreater(heavy, light)
+
+    def test_weather_limit_is_its_own_error(self):
+        weather = FakeWeather(error=WeatherLimitReached("The weather service has reached its request limit.", 429))
+        with self.assertRaises(TripError) as ctx:
+            self.chunk([(30.5, -97.0)], weather)
+        self.assertEqual((ctx.exception.code, ctx.exception.status), ("weather_limit", 503))
+
+    def test_weather_outage(self):
+        weather = FakeWeather(error=ProviderError("Open-Meteo is unavailable right now.", 503))
+        with self.assertRaises(TripError) as ctx:
+            self.chunk([(30.5, -97.0)], weather)
+        self.assertEqual(ctx.exception.code, "provider_unavailable")
+
+
+class WeatherLimitInPlanTests(TestCase):
+    def test_plan_reports_the_weather_limit(self):
+        weather = FakeWeather(error=WeatherLimitReached("The weather service has reached its request limit.", 429))
+        with self.assertRaises(TripError) as ctx:
+            plan_trip(REQUEST, FakeRouter(), weather, now=NOW)
+        self.assertEqual((ctx.exception.code, ctx.exception.status), ("weather_limit", 503))

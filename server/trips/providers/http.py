@@ -6,14 +6,16 @@ a ProviderError with a plain message, raised `from None`.
 """
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 import httpx
 
 from .base import ProviderError
 
-RETRY_STATUSES = {429, 500, 502, 503, 504}
+RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+# For a provider whose quota renews every minute: waiting half a second cannot help.
+RETRY_SERVER_ERRORS_ONLY = RETRY_STATUSES - {429}
 
 
 def get_json(
@@ -25,11 +27,22 @@ def get_json(
     retries: int = 2,
     backoff_s: float = 0.5,
     sleep: Callable[[float], None] = time.sleep,
+    timeout: float | None = None,
+    retry_statuses: Collection[int] = RETRY_STATUSES,
 ) -> Any:
+    """GET `url` and parse the JSON answer.
+
+    A timeout is not retried: the provider is slow, and asking again would
+    only make the user wait for the same thing twice. Other connection
+    failures and the statuses in `retry_statuses` are retried with backoff.
+    """
+    options = {} if timeout is None else {"timeout": timeout}
     for attempt in range(retries + 1):
         is_last = attempt == retries
         try:
-            response = client.get(url, params=params)
+            response = client.get(url, params=params, **options)
+        except httpx.TimeoutException:
+            raise ProviderError(f"{provider} took too long to answer. Please try again in a minute.") from None
         except httpx.HTTPError:
             if is_last:
                 raise ProviderError(
@@ -39,7 +52,7 @@ def get_json(
             continue
 
         status = response.status_code
-        if status in RETRY_STATUSES and not is_last:
+        if status in retry_statuses and not is_last:
             sleep(backoff_s * 2**attempt)
             continue
         if status in (401, 403):

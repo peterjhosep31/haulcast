@@ -31,6 +31,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First, so every response body is compressed: a plan is ~100 KB of JSON, ~12 KB gzipped.
+    "django.middleware.gzip.GZipMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -47,10 +49,27 @@ DATABASES = {
     }
 }
 
+# In-process caches (nothing is stored on disk): they empty when the server restarts.
+# Separate caches keep a burst of forecasts from pushing out the rate-limit counters,
+# and the routes cache is small because one cross-country route weighs about 2 MB.
 CACHES = {
+    # Geocoded places and rate-limit counters.
     "default": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-    }
+        "LOCATION": "default",
+        "OPTIONS": {"MAX_ENTRIES": 2000},
+    },
+    # One entry per 0.1-degree cell: a cross-country trip needs about 700.
+    "weather": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "weather",
+        "OPTIONS": {"MAX_ENTRIES": 5000},
+    },
+    "routes": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "routes",
+        "OPTIONS": {"MAX_ENTRIES": 30},
+    },
 }
 
 REST_FRAMEWORK = {
@@ -62,7 +81,12 @@ REST_FRAMEWORK = {
     "UNAUTHENTICATED_USER": None,
     "EXCEPTION_HANDLER": "trips.views.api_exception_handler",
     # Each plan spends TomTom and Open-Meteo quota: limit it per client IP.
-    "DEFAULT_THROTTLE_RATES": {"plan": os.getenv("PLAN_RATE_LIMIT", "20/min")},
+    # One trip is 1 preview + 1 plan + up to ~7 heatmap chunks.
+    "DEFAULT_THROTTLE_RATES": {
+        "plan": os.getenv("PLAN_RATE_LIMIT", "20/min"),
+        "preview": os.getenv("PREVIEW_RATE_LIMIT", "40/min"),
+        "heatmap": os.getenv("HEATMAP_RATE_LIMIT", "60/min"),
+    },
 }
 
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:5180")

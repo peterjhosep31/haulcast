@@ -6,9 +6,14 @@ interface Props {
   routeId: string
   checkpoint: Checkpoint
   loadLb: number
+  /** Where this checkpoint is in the route (0-based) and how many there are. */
+  position: number
+  count: number
+  /** Moves to the previous (-1) or next (+1) checkpoint of the route. */
+  onStep: (delta: -1 | 1) => void
 }
 
-export function CheckpointPopup({ routeId, checkpoint, loadLb }: Props) {
+export function CheckpointPopup({ routeId, checkpoint, loadLb, position, count, onStep }: Props) {
   const { weather, factors } = checkpoint
   return (
     <div className="popup">
@@ -33,6 +38,19 @@ export function CheckpointPopup({ routeId, checkpoint, loadLb }: Props) {
       {checkpoint.load_rule_applied && (
         <p className="popup__note">The wind level is raised by the rules for a {formatWeight(loadLb)} load.</p>
       )}
+
+      <div className="popup__steps">
+        {/* aria-disabled, not disabled: the button keeps the keyboard focus at the end of the route. */}
+        <button type="button" aria-disabled={position <= 0} onClick={() => position > 0 && onStep(-1)}>
+          Previous
+        </button>
+        <span aria-live="polite">
+          {position + 1} of {count}
+        </span>
+        <button type="button" aria-disabled={position >= count - 1} onClick={() => position < count - 1 && onStep(1)}>
+          Next
+        </button>
+      </div>
     </div>
   )
 }

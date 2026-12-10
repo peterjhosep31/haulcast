@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { formatDateTime } from '../lib/format'
 import { hourLabel, hourTimeMs, lastHour, tripWindow } from '../lib/forecast'
 import type { TruckState } from '../lib/truckPosition'
@@ -14,6 +14,8 @@ interface Props {
   outsideWindow: boolean
   onChange: (hour: number) => void
   onTogglePlay: () => void
+  /** Shown above the slider: the heatmap's loading progress. */
+  children?: ReactNode
 }
 
 function truckText(route: Route | undefined, truck: TruckState | null): string | null {
@@ -24,7 +26,7 @@ function truckText(route: Route | undefined, truck: TruckState | null): string |
 }
 
 /** The forecast clock: moves the heatmap through the next 48 hours. */
-export function TimeSlider({ plan, route, hour, playing, truck, outsideWindow, onChange, onTogglePlay }: Props) {
+export function TimeSlider({ plan, route, hour, playing, truck, outsideWindow, onChange, onTogglePlay, children }: Props) {
   const last = lastHour(plan)
   const time = formatDateTime(new Date(hourTimeMs(plan, hour)).toISOString())
   const window = route ? tripWindow(plan, route) : null
@@ -34,6 +36,7 @@ export function TimeSlider({ plan, route, hour, playing, truck, outsideWindow, o
 
   return (
     <div className="slider" role="group" aria-label="Forecast time">
+      {children}
       <div className="slider__top">
         <button
           type="button"

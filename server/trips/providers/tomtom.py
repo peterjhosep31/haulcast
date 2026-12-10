@@ -1,7 +1,10 @@
 """TomTom geocoding and truck routing."""
 
+import hashlib
+import json
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -9,12 +12,14 @@ from urllib.parse import quote
 
 import httpx
 from django.core.cache import cache as default_cache
+from django.core.cache import caches
 
 from trips.domain.geo import LatLon, offset_midpoint
 from trips.domain.truck import STANDARD_TRUCK
 
 from .base import NoRouteFound, Place, PlaceNotFound, ProviderError, ProviderRoute
 from .http import get_json
+from .singleflight import SingleFlight
 
 PROVIDER = "TomTom"
 KG_PER_LB = 0.45359237
@@ -27,6 +32,13 @@ DETOUR_FRACTION = 0.15
 DUPLICATE_LENGTH_RATIO = 0.01
 # Places do not move: cache geocoding for a day to save TomTom quota.
 GEOCODE_CACHE_TTL_S = 24 * 60 * 60
+# The same trip asked again (or with another weather interval) reuses its routes.
+ROUTE_CACHE_TTL_S = 60 * 60
+# The main route with alternatives takes up to ~13 s on a cross-country trip; a
+# detour is only a nice-to-have, so it gets less time. A timeout is not retried.
+ROUTE_TIMEOUT_S = 30
+DETOUR_TIMEOUT_S = 10
+GEOCODE_TIMEOUT_S = 10
 COUNTRIES = "US,CA"
 # Geocoder answers trusted as they are; a bare street is not a useful trip end.
 MIN_MATCH_CONFIDENCE = 0.8
@@ -41,6 +53,7 @@ class TomTomClient:
         base_url: str = "https://api.tomtom.com",
         sleep: Callable[[float], None] = time.sleep,
         cache: Any = None,
+        route_cache: Any = None,
     ):
         if not api_key:
             raise ProviderError("The TomTom API key is not configured.")
@@ -49,6 +62,8 @@ class TomTomClient:
         self._base = base_url.rstrip("/")
         self._sleep = sleep
         self._cache = cache if cache is not None else default_cache
+        self._route_cache = route_cache if route_cache is not None else caches["routes"]
+        self._geocoding = SingleFlight()
 
     def geocode(self, query: str) -> Place:
         query = " ".join(query.split())
@@ -58,9 +73,17 @@ class TomTomClient:
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached
-        place = self._geocode(query)
-        self._cache.set(cache_key, place, GEOCODE_CACHE_TTL_S)
-        return place
+
+        def look_up() -> Place:
+            # Checked again: another caller may have finished since the check above.
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                return cached
+            place = self._geocode(query)
+            self._cache.set(cache_key, place, GEOCODE_CACHE_TTL_S)
+            return place
+
+        return self._geocoding.run(cache_key, look_up)
 
     def _geocode(self, query: str) -> Place:
         """Structured geocoding first, then a fuzzy search limited to cities and regions.
@@ -72,7 +95,11 @@ class TomTomClient:
         "Cheyenne, WY" right and finds nothing for nonsense.
         """
         encoded = quote(query, safe="")
-        data = self._get(f"/search/2/geocode/{encoded}.json", {"countrySet": COUNTRIES, "limit": 1})
+        data = self._get(
+            f"/search/2/geocode/{encoded}.json",
+            {"countrySet": COUNTRIES, "limit": 1},
+            timeout=GEOCODE_TIMEOUT_S,
+        )
         result = (data.get("results") or [None])[0]
         if result and _is_trustworthy(result):
             return _place(result, query)
@@ -80,6 +107,7 @@ class TomTomClient:
         data = self._get(
             f"/search/2/search/{encoded}.json",
             {"countrySet": COUNTRIES, "limit": 1, "idxSet": "Geo", "typeahead": "false"},
+            timeout=GEOCODE_TIMEOUT_S,
         )
         result = (data.get("results") or [None])[0]
         if result:
@@ -101,22 +129,59 @@ class TomTomClient:
         main route. Near-duplicates are dropped, so fewer than `count` routes
         can come back when the road network leaves no real alternative.
         """
-        found = self._calculate([origin.latlon, destination.latlon], departure, load_lb, count - 1)
+        found = self._calculate(
+            [origin.latlon, destination.latlon], departure, load_lb, count - 1, ROUTE_TIMEOUT_S
+        )
         if not found:
             raise NoRouteFound("No truck route was found between these places.")
 
-        main = found[0]
-        for side in (1, -1):
-            if len(found) >= count:
-                break
-            via = offset_midpoint(main.points, side * DETOUR_FRACTION)
-            try:
-                forced = self._calculate([origin.latlon, via, destination.latlon], departure, load_lb, 0)
-            except ProviderError:
-                continue  # Best effort: a detour point off the road network is not an error.
-            if forced and not _is_duplicate(forced[0], found):
-                found.append(replace(forced[0], forced=True))
+        if len(found) < count:
+            main = found[0]
+            # Both sides at once: the wait is one detour, not two. When one is enough,
+            # the other call is spent for nothing, which TomTom's quota easily allows.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                detours = list(
+                    pool.map(
+                        lambda side: self._detour(side, main, origin, destination, departure, load_lb),
+                        (1, -1),
+                    )
+                )
+            for detour in detours:
+                if len(found) < count and detour is not None and not _is_duplicate(detour, found):
+                    found.append(replace(detour, forced=True))
         return found[:count]
+
+    def main_route(
+        self, origin: Place, destination: Place, departure: datetime, load_lb: float
+    ) -> ProviderRoute:
+        """Only the provider's best route: quick, for showing something while `routes` runs.
+
+        It is the same route `routes` puts first, so it becomes route A of the plan.
+        """
+        found = self._calculate(
+            [origin.latlon, destination.latlon], departure, load_lb, 0, ROUTE_TIMEOUT_S
+        )
+        if not found:
+            raise NoRouteFound("No truck route was found between these places.")
+        return found[0]
+
+    def _detour(
+        self,
+        side: int,
+        main: ProviderRoute,
+        origin: Place,
+        destination: Place,
+        departure: datetime,
+        load_lb: float,
+    ) -> ProviderRoute | None:
+        via = offset_midpoint(main.points, side * DETOUR_FRACTION)
+        try:
+            found = self._calculate(
+                [origin.latlon, via, destination.latlon], departure, load_lb, 0, DETOUR_TIMEOUT_S
+            )
+        except ProviderError:
+            return None  # Best effort: a detour point off the road network is not an error.
+        return found[0] if found else None
 
     def _calculate(
         self,
@@ -124,6 +189,7 @@ class TomTomClient:
         departure: datetime,
         load_lb: float,
         max_alternatives: int,
+        timeout: float,
     ) -> list[ProviderRoute]:
         path = ":".join(f"{lat:.6f},{lon:.6f}" for lat, lon in locations)
         params = {
@@ -138,22 +204,37 @@ class TomTomClient:
             "departAt": _depart_at(departure),
             "instructionsType": "coded",
         }
+        cache_key = _route_cache_key(path, params)
+        cached = self._route_cache.get(cache_key)
+        if cached is not None:
+            return list(cached)
+
         try:
-            data = self._get(f"/routing/1/calculateRoute/{path}/json", params)
+            data = self._get(f"/routing/1/calculateRoute/{path}/json", params, timeout=timeout)
         except ProviderError as error:
             if error.status == 400:
                 raise NoRouteFound("No truck route was found between these places.", 400) from None
             raise
-        return [_parse_route(route) for route in data.get("routes") or []]
+        routes = [_parse_route(route) for route in data.get("routes") or []]
+        if routes:
+            self._route_cache.set(cache_key, routes, ROUTE_CACHE_TTL_S)
+        return routes
 
-    def _get(self, path: str, params: dict[str, Any]) -> Any:
+    def _get(self, path: str, params: dict[str, Any], timeout: float | None = None) -> Any:
         return get_json(
             self._client,
             f"{self._base}{path}",
             {**params, "key": self._key},
             provider=PROVIDER,
             sleep=self._sleep,
+            timeout=timeout,
         )
+
+
+def _route_cache_key(path: str, params: dict[str, Any]) -> str:
+    """The request without the API key: the same trip, departure and weight give the same key."""
+    request = json.dumps([path, sorted(params.items())], default=str)
+    return f"tomtom:route:{hashlib.sha256(request.encode()).hexdigest()}"
 
 
 def _is_trustworthy(result: dict[str, Any]) -> bool:

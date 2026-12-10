@@ -15,13 +15,15 @@ interface Props {
   excluded: boolean
   selected: boolean
   onSelect: () => void
+  /** Opens the route's first checkpoint on the map: the way in for the keyboard. */
+  onViewCheckpoints: () => void
 }
 
 function milesLabel(miles: number): string {
   return miles > 0 && miles < 1 ? '<1 mi' : formatMiles(miles)
 }
 
-export function RouteCard({ route, best, recommended, excluded, selected, onSelect }: Props) {
+export function RouteCard({ route, best, recommended, excluded, selected, onSelect, onViewCheckpoints }: Props) {
   const { summary } = route
   const segments = [
     ...RISK_LEVELS.map((level) => ({
@@ -100,6 +102,19 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
       </p>
 
       {comparison && <p className="card__comparison">{comparison}</p>}
+
+      {selected && (
+        <button
+          type="button"
+          className="card__action"
+          onClick={(event) => {
+            event.stopPropagation()
+            onViewCheckpoints()
+          }}
+        >
+          View checkpoints on the map
+        </button>
+      )}
     </article>
   )
 }

@@ -1,4 +1,4 @@
-import type { Checkpoint, HeatmapCell, LevelKey, LngLat, Route, RiskValue, TripPlan } from './types/trip'
+import type { Checkpoint, HeatmapPosition, LevelKey, LngLat, Route, RiskValue, TripPlan } from './types/trip'
 
 export function makeCheckpoint(overrides: Partial<Checkpoint> = {}): Checkpoint {
   return {
@@ -42,7 +42,7 @@ export const START = '2026-12-10T08:00:00Z'
 
 /** A plan whose heatmap starts at 08:00 UTC, with the given departure and routes. */
 export function makePlan(
-  overrides: { departure?: string; routes?: Route[]; cells?: HeatmapCell[]; hours?: number } = {},
+  overrides: { departure?: string; routes?: Route[]; cells?: HeatmapPosition[]; hours?: number; spacing_mi?: number } = {},
 ): TripPlan {
   const routes = overrides.routes ?? [makeRoute('A')]
   return {
@@ -59,7 +59,8 @@ export function makePlan(
     heatmap: {
       start: START,
       hours: overrides.hours ?? 49,
-      cells: overrides.cells ?? [{ lat: 41, lon: -105, index: Array.from({ length: 49 }, () => 0.1) }],
+      spacing_mi: overrides.spacing_mi ?? 12.5,
+      cells: overrides.cells ?? [{ lat: 41, lon: -105 }],
     },
   }
 }

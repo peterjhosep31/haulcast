@@ -8,14 +8,31 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
 from .providers.base import ProviderError
-from .serializers import TripRequestSerializer, plan_to_dict, server_timing
-from .services import TripError, default_providers, plan_trip
+from .serializers import (
+    HeatmapRequestSerializer,
+    TripRequestSerializer,
+    heatmap_to_dict,
+    plan_to_dict,
+    preview_to_dict,
+    server_timing,
+)
+from .services import TripError, default_providers, plan_heatmap, plan_trip, preview_trip
 
 logger = logging.getLogger(__name__)
+
+WEATHER_LIMIT = "weather_limit"
 
 
 class PlanRateThrottle(AnonRateThrottle):
     scope = "plan"
+
+
+class PreviewRateThrottle(AnonRateThrottle):
+    scope = "preview"
+
+
+class HeatmapRateThrottle(AnonRateThrottle):
+    scope = "heatmap"
 
 
 @api_view(["GET"])
@@ -24,16 +41,37 @@ def health(request: Request) -> Response:
 
 
 @api_view(["POST"])
+@throttle_classes([PreviewRateThrottle])
+def preview(request: Request) -> Response:
+    """The provider's best route, quickly: the map shows it while `plan` is still working."""
+    serializer = TripRequestSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+
+    providers = _providers()
+    if isinstance(providers, Response):
+        return providers
+    router, _ = providers
+
+    try:
+        trip_preview = preview_trip(serializer.to_trip_request(), router)
+    except TripError as error:
+        return _error(error.code, error.message, error.status, field=error.field)
+
+    response = Response(preview_to_dict(trip_preview))
+    response["Server-Timing"] = server_timing(trip_preview.timings_ms)
+    return response
+
+
+@api_view(["POST"])
 @throttle_classes([PlanRateThrottle])
 def plan(request: Request) -> Response:
     serializer = TripRequestSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
 
-    try:
-        router, weather = default_providers()
-    except ProviderError as error:
-        logger.error("Providers are not configured: %s", error.message)
-        return _error("provider_unavailable", "The routing service is not configured.", 502)
+    providers = _providers()
+    if isinstance(providers, Response):
+        return providers
+    router, weather = providers
 
     try:
         trip_plan = plan_trip(serializer.to_trip_request(), router, weather, now=timezone.now())
@@ -41,8 +79,38 @@ def plan(request: Request) -> Response:
         return _error(error.code, error.message, error.status, field=error.field)
 
     response = Response(plan_to_dict(trip_plan))
-    response["Server-Timing"] = server_timing(trip_plan)
+    response["Server-Timing"] = server_timing(trip_plan.timings_ms)
     return response
+
+
+@api_view(["POST"])
+@throttle_classes([HeatmapRateThrottle])
+def heatmap(request: Request) -> Response:
+    """The 0-48 h risk of a chunk of the heatmap points a plan listed."""
+    serializer = HeatmapRequestSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+
+    providers = _providers()
+    if isinstance(providers, Response):
+        return providers
+    _, weather = providers
+
+    try:
+        chunk = plan_heatmap(serializer.to_heatmap_request(), weather)
+    except TripError as error:
+        return _error(error.code, error.message, error.status, field=error.field)
+
+    response = Response(heatmap_to_dict(chunk))
+    response["Server-Timing"] = server_timing(chunk.timings_ms)
+    return response
+
+
+def _providers():
+    try:
+        return default_providers()
+    except ProviderError as error:
+        logger.error("Providers are not configured: %s", error.message)
+        return _error("provider_unavailable", "The routing service is not configured.", 502)
 
 
 def api_exception_handler(exc: Exception, context) -> Response | None:
@@ -68,4 +136,7 @@ def api_exception_handler(exc: Exception, context) -> Response | None:
 def _error(code: str, message: str, http_status: int, **extra) -> Response:
     body = {"code": code, "message": message}
     body.update({key: value for key, value in extra.items() if value is not None})
-    return Response({"error": body}, status=http_status)
+    response = Response({"error": body}, status=http_status)
+    if code == WEATHER_LIMIT:
+        response["Retry-After"] = "60"  # the weather service's quota renews every minute
+    return response

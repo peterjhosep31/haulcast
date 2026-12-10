@@ -26,6 +26,7 @@ def sample_checkpoints(
     departure: datetime,
     duration_s: float,
     point_times: list[tuple[int, float]] | None = None,
+    cumulative: list[float] | None = None,
 ) -> list[Checkpoint]:
     """Sample a route every `interval_mi` miles, including the origin and destination.
 
@@ -33,13 +34,17 @@ def sample_checkpoints(
     from the routing provider. They let the ETA follow the real speed of each
     stretch (slow in cities, fast on interstates). Without them, the ETA is
     spread evenly over `duration_s`.
+
+    `cumulative` is `cumulative_mi(points)`, for a caller that samples the same
+    route more than once and does not want to measure it every time.
     """
     if len(points) < 2:
         raise ValueError("A route needs at least two points.")
     if interval_mi <= 0:
         raise ValueError("The sampling interval must be positive.")
 
-    cumulative = cumulative_mi(points)
+    if cumulative is None:
+        cumulative = cumulative_mi(points)
     total_mi = cumulative[-1]
     profile = _time_profile(cumulative, duration_s, point_times or [])
 

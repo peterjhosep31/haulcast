@@ -8,12 +8,14 @@ interface Props {
   /** The slider hour: the only thing that changes while the slider moves. */
   hour: number
   latitude: number
+  /** Miles between the points, to size the circles. */
+  spacingMi: number
   /** Draw below this style layer (the base map's first label), so names stay readable. */
   beforeId?: string
 }
 
-export function HeatmapLayer({ data, hour, latitude, beforeId }: Props) {
-  const layer = useMemo(() => heatLayer(hour, latitude), [hour, latitude])
+export function HeatmapLayer({ data, hour, latitude, spacingMi, beforeId }: Props) {
+  const layer = useMemo(() => heatLayer(hour, latitude, spacingMi), [hour, latitude, spacingMi])
   return (
     <Source id={HEATMAP_SOURCE} type="geojson" data={data}>
       <Layer {...layer} beforeId={beforeId} />

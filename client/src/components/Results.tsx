@@ -1,6 +1,6 @@
 import { formatDateTime, formatWeight } from '../lib/format'
 import { recommendedRoute } from '../lib/routes'
-import type { Route, TripPlan } from '../types/trip'
+import type { CheckpointRef, Route, TripPlan } from '../types/trip'
 import { Notices } from './Notices'
 import { Recommendation } from './Recommendation'
 import { RouteCard } from './RouteCard'
@@ -9,6 +9,8 @@ interface Props {
   plan: TripPlan
   selectedId: string | null
   onSelect: (routeId: string) => void
+  /** Opens a checkpoint on the map. */
+  onOpenCheckpoint: (ref: CheckpointRef) => void
   /** A newer plan is being fetched: this one is shown dimmed. */
   stale: boolean
 }
@@ -20,7 +22,7 @@ function inRankOrder(plan: TripPlan): Route[] {
   return [...plan.routes].sort((a, b) => position(a.id) - position(b.id) || a.id.localeCompare(b.id))
 }
 
-export function Results({ plan, selectedId, onSelect, stale }: Props) {
+export function Results({ plan, selectedId, onSelect, onOpenCheckpoint, stale }: Props) {
   const best = recommendedRoute(plan)
 
   return (
@@ -48,6 +50,10 @@ export function Results({ plan, selectedId, onSelect, stale }: Props) {
                 excluded={plan.recommendation.excluded.includes(route.id)}
                 selected={route.id === selectedId}
                 onSelect={() => onSelect(route.id)}
+                onViewCheckpoints={() => {
+                  const first = route.checkpoints[0]
+                  if (first) onOpenCheckpoint({ routeId: route.id, index: first.index })
+                }}
               />
             </li>
           ))}

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { makeCheckpoint, makePlan, makeRoute } from '../test-utils'
-import { checkpointsGeoJson, heatmapGeoJson, heatmapLatitude, routeTagPositions, routesBounds, routesGeoJson } from './geojson'
+import { makeCheckpoint, makeRoute } from '../test-utils'
+import type { HeatmapCell } from '../types/trip'
+import {
+  checkpointsGeoJson,
+  heatmapGeoJson,
+  heatmapLatitude,
+  linesBounds,
+  previewGeoJson,
+  routeTagPositions,
+  routesBounds,
+  routesGeoJson,
+} from './geojson'
 
 describe('geojson', () => {
   const a = makeRoute('A', {
@@ -36,16 +46,33 @@ describe('geojson', () => {
     expect([-107, -110]).toContain(tags.B[0])
   })
 
+  it('draws the preview as one line with the route id', () => {
+    const preview = {
+      origin: { name: 'A', lat: 41, lon: -105 },
+      destination: { name: 'B', lat: 40, lon: -112 },
+      departure: '2026-12-10T10:00:00Z',
+      route: { id: 'A', distance_mi: 400, duration_s: 20000, arrival: '2026-12-10T16:00:00Z', geometry: [[-105, 41], [-112, 41]] as [number, number][] },
+    }
+    const data = previewGeoJson(preview)
+    expect(data.features).toHaveLength(1)
+    expect(data.features[0].geometry.coordinates).toEqual(preview.route.geometry)
+    expect(data.features[0].properties).toEqual({ id: 'A' })
+  })
+
+  it('finds the box of any set of lines, or none', () => {
+    expect(linesBounds([[[-105, 41], [-112, 38]], [[-100, 45]]])).toEqual([[-112, 38], [-100, 45]])
+    expect(linesBounds([])).toBeNull()
+    expect(routesBounds([a, b])).toEqual(linesBounds([a.geometry, b.geometry]))
+  })
+
   describe('heatmap', () => {
-    const heatmap = makePlan({
-      cells: [
-        { lat: 41, lon: -105, index: [0.1, 0.5, null, ...Array.from({ length: 46 }, () => 0.2)] },
-        { lat: 40, lon: -106, index: Array.from({ length: 49 }, () => 0.9) },
-      ],
-    }).heatmap
+    const cells: HeatmapCell[] = [
+      { lat: 41, lon: -105, index: [0.1, 0.5, null, ...Array.from({ length: 46 }, () => 0.2)] },
+      { lat: 40, lon: -106, index: Array.from({ length: 49 }, () => 0.9) },
+    ]
 
     it('has one point per cell with a property for each hour', () => {
-      const data = heatmapGeoJson(heatmap)
+      const data = heatmapGeoJson(cells)
       expect(data.features).toHaveLength(2)
       expect(data.features[0].geometry.coordinates).toEqual([-105, 41])
       expect(Object.keys(data.features[1].properties)).toHaveLength(49)
@@ -54,14 +81,14 @@ describe('geojson', () => {
     })
 
     it('leaves out the hours with no forecast', () => {
-      const properties = heatmapGeoJson(heatmap).features[0].properties
+      const properties = heatmapGeoJson(cells).features[0].properties
       expect('h2' in properties).toBe(false)
       expect(Object.keys(properties)).toHaveLength(48)
     })
 
     it('finds the average latitude, with a default for no cells', () => {
-      expect(heatmapLatitude(heatmap)).toBe(40.5)
-      expect(heatmapLatitude({ ...heatmap, cells: [] })).toBe(39)
+      expect(heatmapLatitude(cells)).toBe(40.5)
+      expect(heatmapLatitude([])).toBe(39)
     })
   })
 })

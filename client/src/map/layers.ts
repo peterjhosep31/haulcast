@@ -6,6 +6,7 @@ import type { CheckpointRef } from '../types/trip'
 export const ROUTES_SOURCE = 'routes'
 export const CHECKPOINTS_SOURCE = 'checkpoints'
 export const HEATMAP_SOURCE = 'heatmap'
+export const PREVIEW_SOURCE = 'preview'
 
 export const HIT_LAYER = 'routes-hit'
 export const CHECKPOINT_LAYERS = ['checkpoints-other', 'checkpoints-selected']
@@ -85,6 +86,33 @@ export function routeLayers(selectedId: string): LayerProps[] {
   ]
 }
 
+/** The first route, alone on the map until the plan arrives: the same look as the selected route. */
+export function previewLayers(): LayerProps[] {
+  return [
+    {
+      id: 'preview-casing',
+      type: 'line',
+      source: PREVIEW_SOURCE,
+      layout: lineLayout,
+      paint: {
+        'line-color': '#ffffff',
+        'line-width': expression(['interpolate', ['linear'], ['zoom'], 3, 5, 9, 10]),
+        'line-opacity': 0.95,
+      },
+    },
+    {
+      id: 'preview-line',
+      type: 'line',
+      source: PREVIEW_SOURCE,
+      layout: lineLayout,
+      paint: {
+        'line-color': '#2f3b48',
+        'line-width': expression(['interpolate', ['linear'], ['zoom'], 3, 3, 9, 6]),
+      },
+    },
+  ]
+}
+
 export function checkpointLayers(selectedId: string, open: CheckpointRef | null): LayerProps[] {
   return [
     {
@@ -122,13 +150,22 @@ export function checkpointLayers(selectedId: string, open: CheckpointRef | null)
 // MapLibre's native `heatmap` layer adds up nearby points, so its colour depends
 // on how many cells sit close together instead of how risky each one is.
 
-const HEAT_RADIUS_MI = 18
+const MIN_HEAT_RADIUS_MI = 18
+const MAX_HEAT_RADIUS_MI = 45
 const METERS_PER_MILE = 1609.344
 const METERS_PER_PIXEL_AT_ZOOM_0 = 78271.517 // 512 px tiles, at the equator
 
-/** The circles' radius in px: HEAT_RADIUS_MI on the ground, at every zoom. */
-function heatRadius(latitude: number): ExpressionSpecification {
-  const perZoomStep = (HEAT_RADIUS_MI * METERS_PER_MILE) / (METERS_PER_PIXEL_AT_ZOOM_0 * Math.cos((latitude * Math.PI) / 180))
+/**
+ * The circles' radius on the ground: 18 miles for points 10-12.5 miles apart, wider
+ * when the points are farther apart (long trips) so the corridor has no gaps.
+ */
+export function heatRadiusMi(spacingMi: number): number {
+  return Math.min(MAX_HEAT_RADIUS_MI, Math.max(MIN_HEAT_RADIUS_MI, spacingMi * 1.2))
+}
+
+/** The circles' radius in px: `heatRadiusMi` on the ground, at every zoom. */
+function heatRadius(latitude: number, spacingMi: number): ExpressionSpecification {
+  const perZoomStep = (heatRadiusMi(spacingMi) * METERS_PER_MILE) / (METERS_PER_PIXEL_AT_ZOOM_0 * Math.cos((latitude * Math.PI) / 180))
   return expression([
     'interpolate',
     ['exponential', 2],
@@ -143,7 +180,7 @@ function heatRadius(latitude: number): ExpressionSpecification {
 }
 
 /** The layer for one hour of the slider; its expressions read the property `h{hour}`. */
-export function heatLayer(hour: number, latitude: number): LayerProps {
+export function heatLayer(hour: number, latitude: number, spacingMi: number): LayerProps {
   const key = `h${hour}`
   const value = ['get', key]
   const has = ['has', key]
@@ -156,7 +193,7 @@ export function heatLayer(hour: number, latitude: number): LayerProps {
       'circle-sort-key': expression(['case', has, value, -1]),
     },
     paint: {
-      'circle-radius': heatRadius(latitude),
+      'circle-radius': heatRadius(latitude, spacingMi),
       'circle-blur': 0.85,
       'circle-color': expression(['case', has, ['interpolate', ['linear'], value, ...HEAT_STOPS.flat()], NO_FORECAST.color]),
       'circle-opacity': expression([

@@ -10,7 +10,16 @@ from rest_framework import serializers
 from .domain.recommendation import AssessedCheckpoint, RouteSummary
 from .domain.risk import RiskLevel
 from .domain.truck import STANDARD_TRUCK
-from .services import PlannedRoute, TripPlan, TripRequest
+from .services import (
+    HEATMAP_HOURS,
+    MAX_HEATMAP_CHUNK,
+    HeatmapChunk,
+    HeatmapRequest,
+    PlannedRoute,
+    TripPlan,
+    TripPreview,
+    TripRequest,
+)
 
 # The load alone can go up to the legal gross limit, so the rules can be tried
 # with very heavy loads; a load that makes the truck overweight is flagged in
@@ -19,6 +28,8 @@ MAX_LOAD_LB = STANDARD_TRUCK.legal_gross_limit_lb
 INTERVALS_MI = (10, 25, 50)
 DEPARTURE_GRACE = timedelta(minutes=5)
 MAX_DEPARTURE_AHEAD = timedelta(days=7)
+# A heatmap chunk belongs to a plan made moments ago: its start is the current hour.
+MAX_HEATMAP_START_AGE = timedelta(hours=3)
 
 
 class AwareDateTimeField(serializers.DateTimeField):
@@ -65,6 +76,64 @@ class TripRequestSerializer(serializers.Serializer):
         )
 
 
+class HeatmapRequestSerializer(serializers.Serializer):
+    """A few of the points a plan listed, to get their 0-48 h risk."""
+
+    cells = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.FloatField(), min_length=2, max_length=2
+        ),
+        min_length=1,
+        max_length=MAX_HEATMAP_CHUNK,
+    )
+    start = AwareDateTimeField()
+    load_lb = serializers.FloatField(min_value=1, max_value=MAX_LOAD_LB)
+
+    def validate_cells(self, value: list[list[float]]) -> list[list[float]]:
+        for lat, lon in value:
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise serializers.ValidationError("Each cell must be a [latitude, longitude] pair.")
+        return value
+
+    def validate_start(self, value: datetime) -> datetime:
+        age = timezone.now() - value
+        if not -timedelta(hours=1) <= age <= MAX_HEATMAP_START_AGE:
+            raise serializers.ValidationError("The start must be the current hour of the plan.")
+        return value
+
+    def to_heatmap_request(self) -> HeatmapRequest:
+        data = self.validated_data
+        return HeatmapRequest(
+            cells=[(lat, lon) for lat, lon in data["cells"]],
+            start=data["start"].astimezone(UTC),
+            load_lb=data["load_lb"],
+        )
+
+
+def preview_to_dict(preview: TripPreview) -> dict[str, Any]:
+    route = preview.route
+    return {
+        "origin": _place(preview.origin),
+        "destination": _place(preview.destination),
+        "departure": _iso(preview.request.departure),
+        "route": {
+            "id": route.id,
+            "distance_mi": round(route.distance_mi, 1),
+            "duration_s": round(route.duration_s),
+            "arrival": _iso(route.arrival),
+            "geometry": [[round(lon, 5), round(lat, 5)] for lat, lon in route.geometry],
+        },
+    }
+
+
+def heatmap_to_dict(chunk: HeatmapChunk) -> dict[str, Any]:
+    return {
+        "start": _iso(chunk.start),
+        "hours": HEATMAP_HOURS,
+        "cells": [{"lat": cell.lat, "lon": cell.lon, "index": cell.index} for cell in chunk.cells],
+    }
+
+
 def plan_to_dict(plan: TripPlan) -> dict[str, Any]:
     request = plan.request
     return {
@@ -87,18 +156,18 @@ def plan_to_dict(plan: TripPlan) -> dict[str, Any]:
             "ranking": plan.recommendation.ranking,
             "excluded": plan.recommendation.excluded,
         },
+        # Where the heatmap has points; their values come from /api/trips/heatmap/.
         "heatmap": {
             "start": _iso(plan.heatmap_start),
-            "hours": len(plan.heatmap_cells[0].index) if plan.heatmap_cells else 0,
-            "cells": [
-                {"lat": cell.lat, "lon": cell.lon, "index": cell.index} for cell in plan.heatmap_cells
-            ],
+            "hours": HEATMAP_HOURS if plan.heatmap_points else 0,
+            "spacing_mi": plan.heatmap_spacing_mi,
+            "cells": [{"lat": lat, "lon": lon} for lat, lon in plan.heatmap_points],
         },
     }
 
 
-def server_timing(plan: TripPlan) -> str:
-    return ", ".join(f"{name};dur={ms:.0f}" for name, ms in plan.timings_ms.items())
+def server_timing(timings_ms: dict[str, float]) -> str:
+    return ", ".join(f"{name};dur={ms:.0f}" for name, ms in timings_ms.items())
 
 
 def _route(route: PlannedRoute) -> dict[str, Any]:

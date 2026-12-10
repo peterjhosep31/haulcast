@@ -1,13 +1,17 @@
-"""Plans a trip end to end: providers -> domain logic -> a TripPlan for the API.
+"""Plans a trip in three steps, so the map can fill in as the answers arrive.
 
-Steps:
-  1. Geocode origin and destination (in parallel).
-  2. Ask the router for up to 3 truck routes.
-  3. Sample checkpoints on each route's full geometry, with ETAs.
-  4. Sample the corridor every 10 miles for the heatmap.
-  5. Fetch hourly weather once for every checkpoint and heatmap cell.
-  6. Assess each checkpoint at its ETA, summarise routes, recommend one.
-  7. Build the 0-48 h heatmap and simplify the geometry for drawing.
+  preview: geocode both places and ask for the provider's best route only.
+           It is quick, and it is the route that becomes route A of the plan.
+  plan:    up to 3 routes, checkpoints with ETAs, the weather at each
+           checkpoint, risk and the recommendation. It also lists where the
+           heatmap has points, but not their values.
+  heatmap: the 0-48 h risk of a few of those points (a "chunk"), so the
+           client can ask for them one chunk at a time.
+
+Weather is what is rationed: Open-Meteo counts every cell of a request as a
+call and allows 600 a minute. So `plan` only fetches the checkpoint cells,
+heatmap points are chosen to land on the same cells, and a very long trip
+uses a coarser grid.
 """
 
 import logging
@@ -22,7 +26,7 @@ from typing import Protocol
 from django.conf import settings
 
 from .domain.checkpoints import sample_checkpoints
-from .domain.geo import LatLon, haversine_mi, simplify
+from .domain.geo import LatLon, cumulative_mi, haversine_mi, simplify
 from .domain.recommendation import (
     AssessedCheckpoint,
     Recommendation,
@@ -38,21 +42,34 @@ from .providers.base import (
     PlaceNotFound,
     ProviderError,
     ProviderRoute,
+    WeatherLimitReached,
 )
-from .providers.openmeteo import OpenMeteoClient, cell_of, floor_hour
+from .providers.openmeteo import CELL_DEG, OpenMeteoClient, cell_of, floor_hour
 from .providers.tomtom import TomTomClient
 
 logger = logging.getLogger(__name__)
 
 ROUTE_IDS = "ABC"
 HEATMAP_HOURS = 49  # hour 0 (now) to hour 48
-HEATMAP_SAMPLE_MI = 10
 GEOMETRY_TOLERANCE_DEG = 0.001  # ~100 m: invisible at route zoom, ~95% fewer points
 SAME_PLACE_MI = 1.0
+
+# Grids for a trip whose checkpoints would need too many cells (a cross-country
+# trip every 10 miles needs ~700 of the 0.1-degree cells; the quota is 600 a minute).
+GRID_STEPS_DEG = (CELL_DEG, 0.2, 0.3)
+MAX_CHECKPOINT_CELLS = 400
+# More points than this make the heatmap sparser; a corridor does not need them.
+MAX_HEATMAP_CELLS = 200
+# The most points one heatmap request may ask for.
+MAX_HEATMAP_CHUNK = 60
 
 
 class Router(Protocol):
     def geocode(self, query: str) -> Place: ...
+
+    def main_route(
+        self, origin: Place, destination: Place, departure: datetime, load_lb: float
+    ) -> ProviderRoute: ...
 
     def routes(
         self, origin: Place, destination: Place, departure: datetime, load_lb: float, count: int = 3
@@ -61,7 +78,7 @@ class Router(Protocol):
 
 class WeatherSource(Protocol):
     def hourly(
-        self, cells: list[LatLon], start: datetime, end: datetime
+        self, cells: list[LatLon], start: datetime, end: datetime, cell_deg: float = CELL_DEG
     ) -> dict[LatLon, HourlyForecast]: ...
 
 
@@ -72,6 +89,13 @@ class TripRequest:
     departure: datetime
     load_lb: float
     interval_mi: int
+
+
+@dataclass(frozen=True)
+class HeatmapRequest:
+    cells: list[LatLon]
+    start: datetime
+    load_lb: float
 
 
 class TripError(Exception):
@@ -98,13 +122,6 @@ class PlannedRoute:
 
 
 @dataclass(frozen=True)
-class HeatmapCell:
-    lat: float
-    lon: float
-    index: list[float | None]  # one value per hour from `TripPlan.heatmap_start`
-
-
-@dataclass(frozen=True)
 class TripPlan:
     request: TripRequest
     origin: Place
@@ -112,7 +129,41 @@ class TripPlan:
     routes: list[PlannedRoute]
     recommendation: Recommendation
     heatmap_start: datetime
-    heatmap_cells: list[HeatmapCell]
+    # Where the heatmap has points, the recommended route's first. Their values come from `plan_heatmap`.
+    heatmap_points: list[LatLon]
+    heatmap_spacing_mi: float
+    timings_ms: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PreviewRoute:
+    id: str
+    distance_mi: float
+    duration_s: float
+    arrival: datetime
+    geometry: list[LatLon]
+
+
+@dataclass(frozen=True)
+class TripPreview:
+    request: TripRequest
+    origin: Place
+    destination: Place
+    route: PreviewRoute
+    timings_ms: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class HeatmapCell:
+    lat: float
+    lon: float
+    index: list[float | None]  # one value per hour from the request's `start`
+
+
+@dataclass(frozen=True)
+class HeatmapChunk:
+    start: datetime
+    cells: list[HeatmapCell]
     timings_ms: dict[str, float] = field(default_factory=dict)
 
 
@@ -125,15 +176,38 @@ def default_providers() -> tuple[Router, WeatherSource]:
     )
 
 
+def preview_trip(request: TripRequest, router: Router) -> TripPreview:
+    """The provider's best route and nothing else: the first thing the map can show."""
+    timer = _Timer()
+    with timer("geocode"):
+        origin, destination = _locate(router, request)
+
+    with timer("routes"):
+        try:
+            route = router.main_route(origin, destination, request.departure, request.load_lb)
+        except ProviderError as error:
+            raise _provider_trip_error(error) from None
+
+    return TripPreview(
+        request=request,
+        origin=origin,
+        destination=destination,
+        route=PreviewRoute(
+            id=ROUTE_IDS[0],
+            distance_mi=route.distance_mi,
+            duration_s=route.duration_s,
+            arrival=request.departure + timedelta(seconds=route.duration_s),
+            geometry=simplify(route.points, GEOMETRY_TOLERANCE_DEG),
+        ),
+        timings_ms=timer.totals,
+    )
+
+
 def plan_trip(request: TripRequest, router: Router, weather: WeatherSource, now: datetime) -> TripPlan:
     timer = _Timer()
 
     with timer("geocode"):
-        origin, destination = _geocode_both(router, request.origin, request.destination)
-    if haversine_mi(origin.latlon, destination.latlon) < SAME_PLACE_MI:
-        raise TripError(
-            "same_place", "Origin and destination are the same place.", status=422, field="destination"
-        )
+        origin, destination = _locate(router, request)
 
     with timer("routes"):
         try:
@@ -145,23 +219,33 @@ def plan_trip(request: TripRequest, router: Router, weather: WeatherSource, now:
     provider_routes = provider_routes[: len(ROUTE_IDS)]
 
     with timer("domain"):
+        # Measured once per route: sampling the checkpoints and the heatmap both need it.
+        lengths = [cumulative_mi(route.points) for route in provider_routes]
         sampled = [
             sample_checkpoints(
-                route.points, request.interval_mi, request.departure, route.duration_s, route.point_times
+                route.points,
+                request.interval_mi,
+                request.departure,
+                route.duration_s,
+                route.point_times,
+                cumulative=length,
             )
-            for route in provider_routes
+            for route, length in zip(provider_routes, lengths)
         ]
-        heatmap_cells = _corridor_cells(provider_routes, request.departure)
-        checkpoint_cells = [(c.lat, c.lon) for checkpoints in sampled for c in checkpoints]
+        checkpoint_points = [(c.lat, c.lon) for checkpoints in sampled for c in checkpoints]
+        cell_deg = _grid_step(checkpoint_points)
         last_eta = max(checkpoints[-1].eta for checkpoints in sampled)
 
+    # The checkpoint cells get the whole 48 hours: the heatmap asks for the same
+    # cells later and finds them in the cache.
     heatmap_start = floor_hour(now)
     with timer("weather"):
         try:
             forecasts = weather.hourly(
-                checkpoint_cells + heatmap_cells,
+                checkpoint_points,
                 heatmap_start,
                 max(last_eta, heatmap_start + timedelta(hours=HEATMAP_HOURS - 1)),
+                cell_deg,
             )
         except ProviderError as error:
             raise _provider_trip_error(error) from None
@@ -171,7 +255,7 @@ def plan_trip(request: TripRequest, router: Router, weather: WeatherSource, now:
         for route_id, provider_route, checkpoints in zip(ROUTE_IDS, provider_routes, sampled):
             assessed = []
             for checkpoint in checkpoints:
-                forecast = forecasts.get(cell_of(checkpoint.lat, checkpoint.lon))
+                forecast = forecasts.get(cell_of(checkpoint.lat, checkpoint.lon, cell_deg))
                 conditions = forecast.weather_at(checkpoint.eta) if forecast else None
                 risk = assess(conditions, request.load_lb) if conditions else None
                 assessed.append(AssessedCheckpoint(checkpoint, conditions, risk))
@@ -188,10 +272,15 @@ def plan_trip(request: TripRequest, router: Router, weather: WeatherSource, now:
                 )
             )
         recommendation = recommend([route.summary for route in routes])
-        heatmap = [
-            _heatmap_cell(cell, forecasts.get(cell), heatmap_start, request.load_lb)
-            for cell in heatmap_cells
-        ]
+
+        by_id = {route.id: (provider_route, length) for route, provider_route, length in
+                 zip(routes, provider_routes, lengths)}
+        heatmap_points, spacing = _heatmap_points(
+            [by_id[route_id] for route_id in _rank_order(recommendation, [r.id for r in routes])],
+            request,
+            {cell_of(lat, lon, cell_deg) for lat, lon in checkpoint_points},
+            cell_deg,
+        )
 
     return TripPlan(
         request=request,
@@ -200,9 +289,36 @@ def plan_trip(request: TripRequest, router: Router, weather: WeatherSource, now:
         routes=routes,
         recommendation=recommendation,
         heatmap_start=heatmap_start,
-        heatmap_cells=heatmap,
+        heatmap_points=heatmap_points,
+        heatmap_spacing_mi=spacing,
         timings_ms=timer.totals,
     )
+
+
+def plan_heatmap(request: HeatmapRequest, weather: WeatherSource) -> HeatmapChunk:
+    """The risk index of every hour from `request.start` for a few heatmap points."""
+    timer = _Timer()
+    start = floor_hour(request.start)
+    cells = list(dict.fromkeys(cell_of(lat, lon) for lat, lon in request.cells))
+
+    with timer("weather"):
+        try:
+            forecasts = weather.hourly(cells, start, start + timedelta(hours=HEATMAP_HOURS - 1))
+        except ProviderError as error:
+            raise _provider_trip_error(error) from None
+
+    with timer("domain"):
+        result = [_heatmap_cell(cell, forecasts.get(cell), start, request.load_lb) for cell in cells]
+    return HeatmapChunk(start=start, cells=result, timings_ms=timer.totals)
+
+
+def _locate(router: Router, request: TripRequest) -> tuple[Place, Place]:
+    origin, destination = _geocode_both(router, request.origin, request.destination)
+    if haversine_mi(origin.latlon, destination.latlon) < SAME_PLACE_MI:
+        raise TripError(
+            "same_place", "Origin and destination are the same place.", status=422, field="destination"
+        )
+    return origin, destination
 
 
 def _geocode_both(router: Router, origin: str, destination: str) -> tuple[Place, Place]:
@@ -222,12 +338,50 @@ def _geocode_both(router: Router, origin: str, destination: str) -> tuple[Place,
     return places["origin"], places["destination"]
 
 
-def _corridor_cells(routes: list[ProviderRoute], departure: datetime) -> list[LatLon]:
-    """Weather cells every 10 miles along all routes, without repeats, in route order."""
+def _grid_step(points: list[LatLon]) -> float:
+    """The finest grid on which the checkpoints need no more than MAX_CHECKPOINT_CELLS cells."""
+    for step in GRID_STEPS_DEG:
+        if len({cell_of(lat, lon, step) for lat, lon in points}) <= MAX_CHECKPOINT_CELLS:
+            return step
+    return GRID_STEPS_DEG[-1]
+
+
+def _rank_order(recommendation: Recommendation, route_ids: list[str]) -> list[str]:
+    """Best route first, then the others, then those left out for No Travel."""
+    order = [*recommendation.ranking, *recommendation.excluded]
+    return [*order, *(route_id for route_id in route_ids if route_id not in order)]
+
+
+def _heatmap_points(
+    routes: list[tuple[ProviderRoute, list[float]]],
+    request: TripRequest,
+    checkpoint_cells: set[LatLon],
+    cell_deg: float,
+) -> tuple[list[LatLon], float]:
+    """Heatmap points every 10-12.5 miles, or every 25-50 if that would be too many cells.
+
+    The points are the weather cells the corridor passes through, so most of
+    them are cells a checkpoint has already fetched.
+    """
+    fine = 10.0 if request.interval_mi == 10 else 12.5
+    coarse = 50.0 if request.interval_mi == 50 else 25.0
+    for spacing in (fine, coarse):
+        points = _corridor_cells(routes, spacing, request.departure, cell_deg)
+        if spacing == coarse or len(checkpoint_cells | set(points)) <= MAX_HEATMAP_CELLS:
+            return points, spacing
+    raise AssertionError("unreachable")
+
+
+def _corridor_cells(
+    routes: list[tuple[ProviderRoute, list[float]]], spacing_mi: float, departure: datetime, cell_deg: float
+) -> list[LatLon]:
+    """Weather cells every `spacing_mi` along the routes, without repeats, in route order."""
     cells: dict[LatLon, None] = {}
-    for route in routes:
-        for sample in sample_checkpoints(route.points, HEATMAP_SAMPLE_MI, departure, route.duration_s):
-            cells.setdefault(cell_of(sample.lat, sample.lon), None)
+    for route, length in routes:
+        for sample in sample_checkpoints(
+            route.points, spacing_mi, departure, route.duration_s, cumulative=length
+        ):
+            cells.setdefault(cell_of(sample.lat, sample.lon, cell_deg), None)
     return list(cells)
 
 
@@ -246,6 +400,8 @@ def _provider_trip_error(error: ProviderError) -> TripError:
         return TripError("no_route", error.message, status=422)
     if isinstance(error, PlaceNotFound):
         return TripError("place_not_found", error.message, status=422)
+    if isinstance(error, WeatherLimitReached):
+        return TripError("weather_limit", error.message, status=503)
     if error.status in (401, 403):
         logger.error("A provider rejected its API key: %s", error.message)
         return TripError(

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from trips.domain.geo import LatLon
 from trips.domain.risk import Weather
 from trips.providers.base import HourlyForecast, Place, ProviderRoute
-from trips.providers.openmeteo import cell_of, floor_hour
+from trips.providers.openmeteo import CELL_DEG, cell_of, floor_hour
 
 MI_PER_DEG_LAT = 69.09
 
@@ -40,6 +40,11 @@ class FakeRouter:
             raise self._errors[query]
         return self._places[query]
 
+    def main_route(self, origin, destination, departure, load_lb):
+        if self._route_error:
+            raise self._route_error
+        return self._routes[0]
+
     def routes(self, origin, destination, departure, load_lb, count=3):
         if self._route_error:
             raise self._route_error
@@ -58,13 +63,15 @@ class FakeWeather:
         self._conditions = conditions
         self._error = error
         self.calls: list[tuple[int, datetime, datetime]] = []
+        self.cell_degs: list[float] = []
 
-    def hourly(self, cells, start: datetime, end: datetime) -> dict[LatLon, HourlyForecast]:
+    def hourly(self, cells, start: datetime, end: datetime, cell_deg=CELL_DEG) -> dict[LatLon, HourlyForecast]:
         if self._error:
             raise self._error
         start, end = floor_hour(start), floor_hour(end)
-        unique = list(dict.fromkeys(cell_of(lat, lon) for lat, lon in cells))
+        unique = list(dict.fromkeys(cell_of(lat, lon, cell_deg) for lat, lon in cells))
         self.calls.append((len(unique), start, end))
+        self.cell_degs.append(cell_deg)
         hours = int((end - start).total_seconds() // 3600) + 1
 
         forecasts = {}

@@ -16,6 +16,10 @@ class ProviderError(Exception):
         self.status = status
 
 
+class WeatherLimitReached(ProviderError):
+    """The weather service's request quota is used up. It renews every minute."""
+
+
 class PlaceNotFound(ProviderError):
     pass
 

@@ -7,6 +7,8 @@ export default defineConfig({
   plugins: [react()],
   // MapLibre starts its web worker from its own file URL, which pre-bundling breaks in dev.
   optimizeDeps: { exclude: ['maplibre-gl'] },
+  // The map library alone is over 500 KB; it is loaded after the form, not with it.
+  build: { chunkSizeWarningLimit: 1300 },
   server: {
     port: 5180,
     strictPort: true,
