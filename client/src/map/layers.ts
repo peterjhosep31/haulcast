@@ -1,10 +1,11 @@
 import type { LayerProps } from '@vis.gl/react-maplibre'
 import type { ExpressionSpecification } from 'maplibre-gl'
-import { DOT_OUTLINE, NO_FORECAST, RISK_LEVELS } from '../lib/risk'
+import { DOT_OUTLINE, HEAT_OPACITY, HEAT_STOPS, HEAT_UNKNOWN_OPACITY, NO_FORECAST, RISK_LEVELS } from '../lib/risk'
 import type { CheckpointRef } from '../types/trip'
 
 export const ROUTES_SOURCE = 'routes'
 export const CHECKPOINTS_SOURCE = 'checkpoints'
+export const HEATMAP_SOURCE = 'heatmap'
 
 export const HIT_LAYER = 'routes-hit'
 export const CHECKPOINT_LAYERS = ['checkpoints-other', 'checkpoints-selected']
@@ -113,4 +114,58 @@ export function checkpointLayers(selectedId: string, open: CheckpointRef | null)
       },
     },
   ]
+}
+
+// --- Heatmap -----------------------------------------------------------------
+//
+// Blurred circles, one per weather cell, each with the colour of its own risk.
+// MapLibre's native `heatmap` layer adds up nearby points, so its colour depends
+// on how many cells sit close together instead of how risky each one is.
+
+const HEAT_RADIUS_MI = 18
+const METERS_PER_MILE = 1609.344
+const METERS_PER_PIXEL_AT_ZOOM_0 = 78271.517 // 512 px tiles, at the equator
+
+/** The circles' radius in px: HEAT_RADIUS_MI on the ground, at every zoom. */
+function heatRadius(latitude: number): ExpressionSpecification {
+  const perZoomStep = (HEAT_RADIUS_MI * METERS_PER_MILE) / (METERS_PER_PIXEL_AT_ZOOM_0 * Math.cos((latitude * Math.PI) / 180))
+  return expression([
+    'interpolate',
+    ['exponential', 2],
+    ['zoom'],
+    3,
+    6, // far out the corridor would be a few pixels wide: keep it visible
+    6,
+    perZoomStep * 2 ** 6,
+    12,
+    perZoomStep * 2 ** 12,
+  ])
+}
+
+/** The layer for one hour of the slider; its expressions read the property `h{hour}`. */
+export function heatLayer(hour: number, latitude: number): LayerProps {
+  const key = `h${hour}`
+  const value = ['get', key]
+  const has = ['has', key]
+  return {
+    id: 'heatmap-glow',
+    type: 'circle',
+    source: HEATMAP_SOURCE,
+    layout: {
+      // The riskiest cells are drawn last, so they are never hidden under calm ones.
+      'circle-sort-key': expression(['case', has, value, -1]),
+    },
+    paint: {
+      'circle-radius': heatRadius(latitude),
+      'circle-blur': 0.85,
+      'circle-color': expression(['case', has, ['interpolate', ['linear'], value, ...HEAT_STOPS.flat()], NO_FORECAST.color]),
+      'circle-opacity': expression([
+        'case',
+        has,
+        ['interpolate', ['linear'], value, ...HEAT_OPACITY.flat()],
+        HEAT_UNKNOWN_OPACITY,
+      ]),
+      'circle-pitch-alignment': 'map',
+    },
+  }
 }

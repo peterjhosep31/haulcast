@@ -65,13 +65,6 @@ Open http://localhost:5180, enter a trip and press **Plan trip**. The form start
 
 The first time the map is opened the base map tiles take a few seconds to load; the three routes appear when the plan returns (usually 3 to 8 seconds).
 
-### Tests
-
-```bash
-cd server && .venv/bin/python manage.py test   # domain, providers, service and API
-cd client && npm test                           # formats, route comparison, validation, GeoJSON
-```
-
 ## Environment variables
 
 **Server** (`server/.env`)
@@ -96,9 +89,18 @@ cd client && npm test                           # formats, route comparison, val
 ## Tests
 
 ```bash
-cd server
-.venv/bin/python manage.py test
+cd server && .venv/bin/python manage.py test   # domain, providers, service and API
+cd client && npm test                           # formats, route comparison, truck position, heatmap data
 ```
+
+## The map and the forecast slider
+
+The weather is requested **once**, with the trip: the response carries a risk index (0 to 1) for each weather cell along the corridor, for each of the next 48 hours. Moving the slider does not call the server.
+
+- **Dots** are the checkpoints: the risk at the time the truck is expected to reach each one.
+- **The shaded area** is the corridor at the time on the slider. It has the same colours as the dots. Hour 0 is the current hour, and the slider starts at the departure hour when that is within the 48 hours.
+- **The truck** shows where the selected route's truck will be at the slider's time, placed on the road from the checkpoints' ETAs. **Play** runs through the 48 hours in about 10 seconds.
+- The shaded area is made of blurred circles, one per cell, each coloured by its own risk. It does not use MapLibre's `heatmap` layer, which adds up nearby points: there the colour depends on how many cells are close together, so a corridor that is uniformly High could be drawn as No Travel where routes meet.
 
 ## API
 

@@ -1,4 +1,4 @@
-import type { Checkpoint, LevelKey, LngLat, Route, RiskValue } from './types/trip'
+import type { Checkpoint, HeatmapCell, LevelKey, LngLat, Route, RiskValue, TripPlan } from './types/trip'
 
 export function makeCheckpoint(overrides: Partial<Checkpoint> = {}): Checkpoint {
   return {
@@ -35,5 +35,31 @@ export function makeRoute(
       has_no_travel: miles.no_travel > 0,
     },
     checkpoints: overrides.checkpoints ?? [makeCheckpoint()],
+  }
+}
+
+export const START = '2026-12-10T08:00:00Z'
+
+/** A plan whose heatmap starts at 08:00 UTC, with the given departure and routes. */
+export function makePlan(
+  overrides: { departure?: string; routes?: Route[]; cells?: HeatmapCell[]; hours?: number } = {},
+): TripPlan {
+  const routes = overrides.routes ?? [makeRoute('A')]
+  return {
+    origin: { name: 'Cheyenne, WY', lat: 41.14, lon: -104.82 },
+    destination: { name: 'Salt Lake City, UT', lat: 40.76, lon: -111.89 },
+    departure: overrides.departure ?? '2026-12-10T10:00:00Z',
+    load_lb: 42_000,
+    gross_weight_lb: 77_000,
+    overweight: false,
+    max_legal_load_lb: 45_000,
+    interval_mi: 25,
+    routes,
+    recommendation: { route_id: routes[0]?.id ?? null, criterion: 'duration', reason: '', ranking: [], excluded: [] },
+    heatmap: {
+      start: START,
+      hours: overrides.hours ?? 49,
+      cells: overrides.cells ?? [{ lat: 41, lon: -105, index: Array.from({ length: 49 }, () => 0.1) }],
+    },
   }
 }

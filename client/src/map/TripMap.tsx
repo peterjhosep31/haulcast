@@ -4,9 +4,15 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RiskLegend } from '../components/RiskLegend'
+import { TimeSlider } from '../components/TimeSlider'
+import { useForecastClock } from '../hooks/useForecastClock'
+import { hourTimeMs } from '../lib/forecast'
+import { truckAt } from '../lib/truckPosition'
 import type { CheckpointRef, TripPlan } from '../types/trip'
 import { CheckpointPopup } from './CheckpointPopup'
-import { checkpointsGeoJson, routeTagPositions, routesBounds, routesGeoJson } from './geojson'
+import { checkpointsGeoJson, heatmapGeoJson, heatmapLatitude, routeTagPositions, routesBounds, routesGeoJson } from './geojson'
+import { HeatmapLayer } from './HeatmapLayer'
+import { TruckMarker } from './TruckMarker'
 import {
   CHECKPOINTS_SOURCE,
   CHECKPOINT_LAYERS,
@@ -38,15 +44,28 @@ const isOverlayClick = (event: MapLayerMouseEvent) =>
   event.originalEvent.target instanceof Element &&
   event.originalEvent.target.closest('.route-tag, .maplibregl-popup') !== null
 
+/** The first label layer of the base map: the heatmap goes under it so names stay readable. */
+function firstLabelLayer(map: { getStyle(): { layers?: { id: string; type: string }[] } }): string | undefined {
+  return map.getStyle().layers?.find((layer) => layer.type === 'symbol')?.id
+}
+
 export default function TripMap({ plan, selectedId, onSelectRoute, open, onOpenCheckpoint }: Props) {
   const mapRef = useRef<MapRef>(null)
   const [ready, setReady] = useState(false)
   const [pointer, setPointer] = useState(false)
+  const [labelsId, setLabelsId] = useState<string | undefined>()
+  const clock = useForecastClock(plan)
 
   const routes = plan?.routes
   const routesData = useMemo(() => (routes ? routesGeoJson(routes) : null), [routes])
   const checkpointsData = useMemo(() => (routes ? checkpointsGeoJson(routes) : null), [routes])
   const tags = useMemo(() => (routes ? routeTagPositions(routes) : {}), [routes])
+  const heatData = useMemo(() => (plan ? heatmapGeoJson(plan.heatmap) : null), [plan])
+  const heatLatitude = useMemo(() => (plan ? heatmapLatitude(plan.heatmap) : 39), [plan])
+  const hasHeatmap = !!plan && plan.heatmap.hours > 0 && (heatData?.features.length ?? 0) > 0
+  const selectedRoute = plan?.routes.find((route) => route.id === selectedId)
+  const timeMs = plan ? hourTimeMs(plan, clock.hour) : 0
+  const truck = useMemo(() => (selectedRoute ? truckAt(selectedRoute, timeMs) : null), [selectedRoute, timeMs])
   const lines = useMemo(() => (selectedId ? routeLayers(selectedId) : []), [selectedId])
   const dots = useMemo(() => (selectedId ? checkpointLayers(selectedId, open) : []), [selectedId, open])
 
@@ -89,7 +108,10 @@ export default function TripMap({ plan, selectedId, onSelectRoute, open, onOpenC
         mapStyle={MAP_STYLE}
         interactiveLayerIds={plan ? INTERACTIVE_LAYERS : []}
         cursor={pointer ? 'pointer' : ''}
-        onLoad={() => setReady(true)}
+        onLoad={(event) => {
+          setLabelsId(firstLabelLayer(event.target))
+          setReady(true)
+        }}
         onClick={handleClick}
         onMouseMove={(event) => setPointer((event.features?.length ?? 0) > 0)}
         onMouseLeave={() => setPointer(false)}
@@ -98,6 +120,9 @@ export default function TripMap({ plan, selectedId, onSelectRoute, open, onOpenC
       >
         {plan && routesData && checkpointsData && (
           <>
+            {ready && hasHeatmap && heatData && (
+              <HeatmapLayer data={heatData} hour={clock.hour} latitude={heatLatitude} beforeId={labelsId} />
+            )}
             <Source id={ROUTES_SOURCE} type="geojson" data={routesData}>
               {lines.map((layer) => (
                 <Layer key={layer.id} {...layer} />
@@ -129,6 +154,13 @@ export default function TripMap({ plan, selectedId, onSelectRoute, open, onOpenC
               ) : null
             })}
 
+            {hasHeatmap && truck && selectedRoute && (
+              <TruckMarker
+                position={truck.position}
+                label={`Truck on route ${selectedRoute.id} at the time shown on the slider`}
+              />
+            )}
+
             {open && openCheckpoint && (
               <Popup
                 longitude={openCheckpoint.lon}
@@ -146,6 +178,18 @@ export default function TripMap({ plan, selectedId, onSelectRoute, open, onOpenC
         )}
       </Map>
       <RiskLegend />
+      {plan && hasHeatmap && (
+        <TimeSlider
+          plan={plan}
+          route={selectedRoute}
+          hour={clock.hour}
+          playing={clock.playing}
+          truck={truck}
+          outsideWindow={clock.outsideWindow}
+          onChange={clock.setHour}
+          onTogglePlay={clock.togglePlay}
+        />
+      )}
     </div>
   )
 }

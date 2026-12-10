@@ -1,4 +1,4 @@
-import type { LngLat, Route } from '../types/trip'
+import type { Heatmap, LngLat, Route } from '../types/trip'
 
 // Minimal GeoJSON types, so the app does not depend on @types/geojson.
 export type Collection<G, P> = {
@@ -92,4 +92,24 @@ function nearestDistanceSq(point: LngLat, points: LngLat[]): number {
     nearest = Math.min(nearest, dx * dx + dy * dy)
   }
   return nearest
+}
+
+/** The heatmap as points with one property per hour: `h0` ... `h48`. Hours with no forecast are left out. */
+export function heatmapGeoJson(heatmap: Heatmap): Collection<PointGeometry, Record<string, number>> {
+  return {
+    type: 'FeatureCollection',
+    features: heatmap.cells.map((cell) => ({
+      type: 'Feature' as const,
+      geometry: { type: 'Point' as const, coordinates: [cell.lon, cell.lat] as LngLat },
+      properties: Object.fromEntries(
+        cell.index.flatMap((value, hour) => (value === null ? [] : [[`h${hour}`, value] as const])),
+      ),
+    })),
+  }
+}
+
+/** The average latitude of the heatmap cells, to size its circles in miles. */
+export function heatmapLatitude(heatmap: Heatmap): number {
+  if (heatmap.cells.length === 0) return 39
+  return heatmap.cells.reduce((sum, cell) => sum + cell.lat, 0) / heatmap.cells.length
 }

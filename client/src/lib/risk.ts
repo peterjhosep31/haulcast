@@ -37,3 +37,32 @@ export function riskStyle(level: RiskValue | null): RiskStyle {
 
 /** Outline that keeps every level visible on the light base map. */
 export const DOT_OUTLINE = '#1d2630'
+
+/**
+ * Heatmap colour scale over the 0-1 risk index.
+ *
+ * A level's colour holds across its whole band (level / 4 up to the next level),
+ * and only blends into the next colour in the last `HEAT_BLEND` of the band. So the
+ * heatmap shows the same colour as the checkpoint dots at the same risk, and it
+ * never shows less risk than the real level.
+ */
+const HEAT_BLEND = 0.04
+
+export const HEAT_STOPS: readonly (readonly [index: number, color: string])[] = RISK_LEVELS.flatMap(
+  (level, position) => {
+    const stops: [number, string][] = [[level.value / 4, level.color]]
+    if (position < RISK_LEVELS.length - 1) stops.push([(level.value + 1) / 4 - HEAT_BLEND, level.color])
+    return stops
+  },
+)
+
+/** Opacity by index: a calm day is a faint wash, bad weather stands out. */
+export const HEAT_OPACITY: readonly (readonly [index: number, opacity: number])[] = [
+  [0, 0.3],
+  [0.25, 0.5],
+  [0.5, 0.62],
+  [1, 0.8],
+]
+
+/** Opacity of a cell with no forecast for the chosen hour. */
+export const HEAT_UNKNOWN_OPACITY = 0.2
