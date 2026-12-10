@@ -9,6 +9,7 @@ import { TimeSlider } from '../components/TimeSlider'
 import { useForecastClock } from '../hooks/useForecastClock'
 import type { useHeatmap } from '../hooks/useHeatmap'
 import { hourTimeMs } from '../lib/forecast'
+import { checkpointNear } from '../lib/sector'
 import { truckAt } from '../lib/truckPosition'
 import type { CheckpointRef, TripPlan, TripPreview } from '../types/trip'
 import { CheckpointPopup } from './CheckpointPopup'
@@ -23,6 +24,7 @@ import {
   routesGeoJson,
 } from './geojson'
 import { HeatmapLayer } from './HeatmapLayer'
+import { SectorTooltip } from './SectorTooltip'
 import { TruckMarker } from './TruckMarker'
 import {
   CHECKPOINTS_SOURCE,
@@ -72,6 +74,23 @@ function firstLabelLayer(map: { getStyle(): { layers?: { id: string; type: strin
   return map.getStyle().layers?.find((layer) => layer.type === 'symbol')?.id
 }
 
+/** The checkpoint whose sector the pointer is over: the dot itself, or the stretch of a route's line. */
+function sectorUnder(plan: TripPlan | null, event: MapLayerMouseEvent): CheckpointRef | null {
+  const feature = event.features?.[0]
+  if (!plan || !feature || isOverlayClick(event)) return null
+
+  if (CHECKPOINT_LAYERS.includes(feature.layer.id)) {
+    const { routeId, index } = feature.properties as { routeId: string; index: number }
+    return { routeId, index }
+  }
+  if (feature.layer.id === HIT_LAYER) {
+    const route = plan.routes.find((candidate) => candidate.id === (feature.properties as { id: string }).id)
+    const checkpoint = route && checkpointNear(route, [event.lngLat.lng, event.lngLat.lat])
+    return route && checkpoint ? { routeId: route.id, index: checkpoint.index } : null
+  }
+  return null
+}
+
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRoute, open, onOpenCheckpoint }: Props) {
@@ -80,6 +99,10 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
   const [pointer, setPointer] = useState(false)
   const [labelsId, setLabelsId] = useState<string | undefined>()
   const [baseMapFailed, setBaseMapFailed] = useState(false)
+  // The sector under the pointer changes rarely; the tooltip's position follows the pointer
+  // without going through React, so moving the mouse does not redraw the map's components.
+  const [hover, setHover] = useState<CheckpointRef | null>(null)
+  const tipRef = useRef<HTMLDivElement>(null)
   const clock = useForecastClock(plan)
 
   const routes = plan?.routes
@@ -145,6 +168,34 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
     if (!map.getBounds().contains(at)) map.easeTo({ center: at, duration: reduceMotion() ? 0 : 400 })
   }, [openCheckpoint])
 
+  const handleMove = useCallback(
+    (event: MapLayerMouseEvent) => {
+      setPointer((event.features?.length ?? 0) > 0)
+
+      const tip = tipRef.current
+      if (tip) {
+        const { x, y } = event.point
+        const box = tip.parentElement
+        tip.style.transform = `translate(${x}px, ${y}px)`
+        // Near the right or bottom edge the tooltip opens to the other side of the pointer.
+        tip.dataset.flipX = String(!!box && x > box.clientWidth * 0.55)
+        tip.dataset.flipY = String(!!box && y > box.clientHeight * 0.5)
+      }
+
+      const next = sectorUnder(plan, event)
+      setHover((previous) =>
+        previous?.routeId === next?.routeId && previous?.index === next?.index ? previous : next,
+      )
+    },
+    [plan],
+  )
+
+  const hoverRoute = hover ? plan?.routes.find((route) => route.id === hover.routeId) : undefined
+  const hoverCheckpoint = hoverRoute?.checkpoints.find((checkpoint) => checkpoint.index === hover?.index)
+  // The open popup already shows its own checkpoint.
+  const showHover =
+    !!hoverRoute && !!hoverCheckpoint && !(open?.routeId === hover?.routeId && open?.index === hover?.index)
+
   const stepCheckpoint = (delta: -1 | 1) => {
     const next = openRoute?.checkpoints[openPosition + delta]
     if (open && next) onOpenCheckpoint({ routeId: open.routeId, index: next.index })
@@ -168,8 +219,11 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
           if (!ready && !failedSource) setBaseMapFailed(true)
         }}
         onClick={handleClick}
-        onMouseMove={(event) => setPointer((event.features?.length ?? 0) > 0)}
-        onMouseLeave={() => setPointer(false)}
+        onMouseMove={handleMove}
+        onMouseLeave={() => {
+          setPointer(false)
+          setHover(null)
+        }}
         attributionControl={{ compact: true }}
         style={{ width: '100%', height: '100%' }}
       >
@@ -253,6 +307,13 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
           </>
         )}
       </Map>
+      <div ref={tipRef} className="hover-tip" hidden={!showHover} data-flip-x="false" data-flip-y="false">
+        {showHover && plan && hoverRoute && hoverCheckpoint && (
+          <div className="hover-tip__body">
+            <SectorTooltip routeId={hoverRoute.id} checkpoint={hoverCheckpoint} loadLb={plan.load_lb} />
+          </div>
+        )}
+      </div>
       <RiskLegend />
       {baseMapFailed && (
         <p className="map__note" role="status">

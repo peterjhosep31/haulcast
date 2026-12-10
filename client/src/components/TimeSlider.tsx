@@ -1,8 +1,10 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { formatDateTime } from '../lib/format'
 import { hourLabel, hourTimeMs, lastHour, tripWindow } from '../lib/forecast'
+import { checkpointAtMile } from '../lib/sector'
 import type { TruckState } from '../lib/truckPosition'
 import type { Route, TripPlan } from '../types/trip'
+import { CheckpointWeatherLine } from './CheckpointWeather'
 
 interface Props {
   plan: TripPlan
@@ -33,6 +35,9 @@ export function TimeSlider({ plan, route, hour, playing, truck, outsideWindow, o
   const trackStyle = window ? ({ '--from': window.from, '--span': window.span } as CSSProperties) : undefined
   const ticks = [0, 12, 24, 36, 48].filter((tick) => tick <= last)
   const status = truckText(route, truck)
+  // The truck is where the slider says, at the time the slider says: the weather it meets is
+  // that of the checkpoint it is at, which holds the forecast for the hour the truck gets there.
+  const spot = route && truck ? checkpointAtMile(route, truck.lineMile) : null
 
   return (
     <div className="slider" role="group" aria-label="Forecast time">
@@ -76,6 +81,12 @@ export function TimeSlider({ plan, route, hour, playing, truck, outsideWindow, o
       </div>
 
       {status && <p className="slider__truck">{status}</p>}
+      {spot && (
+        <p className="slider__weather">
+          <span className="slider__where">At the truck</span>
+          <CheckpointWeatherLine checkpoint={spot} />
+        </p>
+      )}
       {window && <p className="slider__key">The dark band on the slider is when route {route?.id} is being driven.</p>}
       {outsideWindow && (
         <p className="slider__notice">This trip departs after the 48-hour forecast, so the slider starts at now.</p>

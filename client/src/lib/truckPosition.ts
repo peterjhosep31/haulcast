@@ -6,6 +6,8 @@ export type TruckStatus = 'before' | 'driving' | 'arrived'
 export interface TruckState {
   status: TruckStatus
   mile: number
+  /** The same mile on the scale of the checkpoints' miles: what finds the checkpoint it is at. */
+  lineMile: number
   totalMiles: number
   position: LngLat
 }
@@ -28,9 +30,9 @@ export function truckAt(route: Route, atMs: number): TruckState | null {
   const totalMiles = lineMiles * scale
   const last = times.length - 1
 
-  if (atMs <= times[0]) return { status: 'before', mile: 0, totalMiles, position: line[0] }
+  if (atMs <= times[0]) return { status: 'before', mile: 0, lineMile: 0, totalMiles, position: line[0] }
   if (atMs >= times[last]) {
-    return { status: 'arrived', mile: totalMiles, totalMiles, position: line[line.length - 1] }
+    return { status: 'arrived', mile: totalMiles, lineMile: lineMiles, totalMiles, position: line[line.length - 1] }
   }
 
   const next = times.findIndex((time) => time > atMs)
@@ -41,6 +43,7 @@ export function truckAt(route: Route, atMs: number): TruckState | null {
   return {
     status: 'driving',
     mile: lineMile * scale,
+    lineMile,
     totalMiles,
     position: pointAlong(line, lineMiles > 0 ? lineMile / lineMiles : 0),
   }

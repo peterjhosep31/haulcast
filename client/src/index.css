@@ -670,6 +670,37 @@ ul {
   font-weight: 600;
 }
 
+.slider__weather {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 0.7rem;
+  margin-top: 0.2rem;
+  font-size: 0.82rem;
+}
+
+.slider__where {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.slider__condition {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.slider__condition i {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+  border: 1px solid var(--ink);
+}
+
+.slider__none {
+  color: var(--muted);
+}
+
 .slider__key,
 .slider__notice {
   margin-top: 0.15rem;
@@ -727,6 +758,38 @@ ul {
   color: var(--muted);
 }
 
+/* What the pointer shows over a route: follows the cursor, never takes the clicks. */
+.hover-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.hover-tip__body {
+  position: absolute;
+  top: 0.9rem;
+  left: 0.9rem;
+  width: max-content;
+  max-width: 17rem;
+  padding: 0.6rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  box-shadow: 0 6px 18px rgb(26 43 51 / 0.2);
+}
+
+.hover-tip[data-flip-x='true'] .hover-tip__body {
+  left: auto;
+  right: 0.9rem;
+}
+
+.hover-tip[data-flip-y='true'] .hover-tip__body {
+  top: auto;
+  bottom: 0.9rem;
+}
+
 /* Narrow screens: the map on top, the panel below. */
 @media (max-width: 820px) {
   .app {
@@ -758,8 +821,15 @@ ul {
 
   .legend__title,
   .legend__note,
-  .slider__key {
+  .slider__key,
+  .slider__where {
     display: none;
+  }
+
+  .slider__weather {
+    gap: 0.1rem 0.5rem;
+    margin-top: 0.1rem;
+    font-size: 0.72rem;
   }
 
   .legend ul {

@@ -109,6 +109,8 @@ A free server sleeps when idle. The page asks `/api/health/` as soon as it opens
 - **Dots** are the checkpoints: the risk at the time the truck is expected to reach each one.
 - **The shaded area** is the corridor at the time on the slider. It has the same colours as the dots. Hour 0 is the current hour, and the slider starts at the departure hour when that is within the 48 hours.
 - **The truck** shows where the selected route's truck will be at the slider's time, placed on the road from the checkpoints' ETAs. **Play** runs through the 48 hours in about 10 seconds.
+- **Hovering a route** (the line or a dot) shows the weather of that stretch: wind, rain and snow with their risk levels, and the time the truck passes there. A stretch is the part of the route around one checkpoint, so it is the forecast for the hour the truck gets there, the same as the dots.
+- **Under the slider**, a strip shows the weather where the truck is at the slider's time: that of the checkpoint it is at, which holds the forecast for the hour it arrives there.
 - The shaded area is made of blurred circles, one per cell, each coloured by its own risk. It does not use MapLibre's `heatmap` layer, which adds up nearby points: there the colour depends on how many cells are close together, so a corridor that is uniformly High could be drawn as No Travel where routes meet.
 
 ## How the three routes are made
