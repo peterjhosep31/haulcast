@@ -1,0 +1,15 @@
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+// In development, /api is forwarded to the Django server so the client
+// never hard-codes its address. In production, set VITE_API_URL instead.
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    port: 5180,
+    strictPort: true,
+    proxy: {
+      '/api': 'http://127.0.0.1:8020',
+    },
+  },
+})
