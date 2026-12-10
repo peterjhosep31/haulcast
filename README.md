@@ -138,6 +138,32 @@ A free server sleeps when idle. The page asks `/api/health/` as soon as it opens
 - **Under the slider**, a strip shows the weather where the truck is at the slider's time, from the heatmap point nearest to the truck. It changes as the slider or Play moves the truck and the hour.
 - The shaded area is made of blurred circles, one per cell, each coloured by its own risk. It does not use MapLibre's `heatmap` layer, which adds up nearby points: there the colour depends on how many cells are close together, so a corridor that is uniformly High could be drawn as No Travel where routes meet.
 
+## How the recommendation is made
+
+Routes that cross a **No Travel** checkpoint are left out. The rest are compared in the order the assessment asks for: fewest **Severe** miles, then fewest **High** miles, then lowest **average risk**, then shortest **travel time**. Severe and High miles are compared exactly. Average risk only separates two routes when they differ by more than 0.05 (on the 0-4 scale): below that they tie on risk and the faster one wins, because 0.09 against 0.10 is a rounding difference that should not send a truck hours out of its way (Seattle to Missoula did exactly that before this margin). The `reason` says which criterion decided, names the route it beat, and says what the choice costs when the recommended route is not the fastest. If every route has a No Travel checkpoint the answer is "do not travel", with no route.
+
+## Legal rest breaks
+
+Arrival times assume the truck never stops, which is wrong on a long trip: a US driver may drive 11 hours and must take a 30-minute break after 8 hours and 10 hours off after 11 (49 CFR 395.3). When a route needs rests the app says so and offers **Add legal rest breaks**; the same trip is then planned again with the rests in every ETA (so the weather at each checkpoint is read at the time the truck really gets there), the rests are marked on the selected route, the truck stands still during them and routes are ranked by their total time. They are off by default because the assessment does not ask for them. Simplifications: the driver leaves rested, and the 14-hour duty window, the 60/70-hour weekly limit, loading and fuel stops are not modelled. The forecast is fetched for the trip *with* its rests either way, so asking for them later finds it in the cache.
+
+## Assumptions
+
+The assessment leaves some things open. These are the choices made:
+
+| # | Open point | What Haulcast does |
+|---|---|---|
+| 1 | "No Travel" is not in the order of preference. | A route with a No Travel checkpoint is left out; if all three have one, it says not to travel. |
+| 2 | A point can have wind, rain and snow at once. | Its level is the worst of the three. |
+| 3 | Table limits repeat between levels (0.25 is both Moderate and High). | The limit value goes to the higher level, except rain 1.00 and snow 3.0, which stay Severe because No Travel needs more than that (`>1.00`, `>3.0`). |
+| 4 | Wind ranges are whole numbers (25-34, 35-44): where is 34.5? | They are minimums: Moderate from 25, High from 35, Severe from 45, No Travel from 55. |
+| 5 | The routing service may return fewer than three routes. | The missing ones are made by routing through a point beside the straight line (see below) and flagged as a **Detour**. |
+| 6 | Is hour 0 of the slider now, or the departure? | **Now**; the slider opens at the departure hour when it falls inside the 48 hours, and says so. |
+| 7 | How are miles counted per level? | Each stretch between two checkpoints takes the worse level of its two ends, so a hazard is never diluted by a calm neighbour. |
+| 8 | "Average risk" is not defined. | Low 0, Moderate 1, High 2, Severe 3, No Travel 4, weighted by miles. |
+| 9 | Sustained wind or gusts? | Sustained wind at 10 m: the table speaks of wind speed. |
+| 10 | When is the weather read at a checkpoint? | At the hour nearest to its ETA, with no interpolation. The ETA follows the speed TomTom expects on each stretch. |
+| 11 | The weight of the load vs. the weight of the truck. | The risk rules use the load alone. Routing uses the gross weight (load + 35,000 lb tractor-trailer). |
+
 ## How the three routes are made
 
 TomTom is asked for the fastest truck route and up to two alternatives. When it offers fewer than three (common on long trips), Haulcast makes the rest by routing through points beside the middle of the **straight line** from origin to destination (15% and 8% of its length, to each side). All four calls go out at once, and the routes kept are the ones that share the least road with the routes already chosen, so the three options are different ways to go, not the same road with a detour. Routes that drive out to a dead end and back, or follow the same road as another, are dropped. Routes made this way are flagged as a **Detour** in the app.
@@ -160,15 +186,17 @@ TomTom is asked for the fastest truck route and up to two alternatives. When it 
   "destination": "Denver, CO",
   "departure": "2026-12-11T14:00:00Z",
   "load_lb": 40000,
-  "interval_mi": 25
+  "interval_mi": 25,
+  "include_rests": false
 }
 ```
 
 - `origin_point` and `destination_point` are optional `[lat, lon]` pairs. The web app sends them when the user picks a city from the suggestions, so the server uses that exact place instead of geocoding the text.
+- `include_rests` (optional, default `false`) adds the legal rests to every arrival time (see Legal rest breaks).
 - `departure` must include a time zone, be no more than 5 minutes in the past and at most 7 days ahead.
 - `load_lb` is the weight of the load, 1 to 80,000 lb. Routing uses the gross weight (load + 35,000 lb for a standard tractor-trailer, 70 ft by 8.5 ft by 13.5 ft); the response flags `overweight` when that passes the 80,000 lb legal limit (a load above 45,000 lb) but still plans the trip. The risk rules use the load alone. `interval_mi` is 10, 25 or 50.
 
-The response has `routes` (geometry as GeoJSON `[lon, lat]`, a risk summary and every checkpoint with its ETA, weather and level), `recommendation` (`route_id`, `criterion` and a readable `reason`) and `heatmap` (`start`, `hours`, `spacing_mi` and `cells`: the points `{lat, lon}` every 10–12.5 miles along the corridor, or every 25–50 on long trips, the recommended route's first). Risk levels are integers 0–4, named in `risk_levels`. Step timings are in the `Server-Timing` header.
+The response has `routes` (geometry as GeoJSON `[lon, lat]`, a risk summary and every checkpoint with its ETA, weather and level), `recommendation` (`route_id`, `criterion` and a readable `reason`) and `heatmap` (`start`, `hours`, `spacing_mi` and `cells`: the points `{lat, lon}` every 10–12.5 miles along the corridor, or every 25–50 on long trips, the recommended route's first). Each route also has `driving_s`, `required_rest_s` and `rests` (`{kind, mile, lat, lon, start, end}`, empty unless `include_rests`); `duration_s` and the ETAs include the rests taken. Risk levels are integers 0–4, named in `risk_levels`. Step timings are in the `Server-Timing` header.
 
 ### `POST /api/trips/heatmap/`
 
