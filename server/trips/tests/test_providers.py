@@ -104,6 +104,23 @@ class GetJsonTests(TestCase):
             self.call(handler, retry_statuses=RETRY_SERVER_ERRORS_ONLY)
         self.assertEqual((len(calls), ctx.exception.status), (1, 429))
 
+    def test_the_reason_a_provider_refuses_is_logged_without_the_key(self):
+        def handler(request):
+            return httpx.Response(429, json={"error": True, "reason": "Hourly API request limit exceeded."})
+
+        with self.assertLogs("trips.providers.http", level="WARNING") as logs:
+            with self.assertRaises(ProviderError):
+                self.call(handler, retry_statuses=RETRY_SERVER_ERRORS_ONLY)
+        self.assertEqual(
+            logs.output, ["WARNING:trips.providers.http:Example answered HTTP 429: Hourly API request limit exceeded."]
+        )
+        self.assertNotIn(SECRET, "".join(logs.output))
+
+    def test_an_answer_without_a_reason_logs_nothing(self):
+        with self.assertNoLogs("trips.providers.http", level="WARNING"):
+            with self.assertRaises(ProviderError):
+                self.call(lambda request: httpx.Response(400, text="<html>nope</html>"))
+
     def test_timeout_is_passed_to_the_request(self):
         seen = []
 

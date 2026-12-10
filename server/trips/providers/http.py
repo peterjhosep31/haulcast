@@ -5,6 +5,7 @@ a chained traceback would print the key. Every failure here is turned into
 a ProviderError with a plain message, raised `from None`.
 """
 
+import logging
 import time
 from collections.abc import Callable, Collection
 from typing import Any
@@ -13,9 +14,20 @@ import httpx
 
 from .base import ProviderError
 
+logger = logging.getLogger(__name__)
+
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 # For a provider whose quota renews every minute: waiting half a second cannot help.
 RETRY_SERVER_ERRORS_ONLY = RETRY_STATUSES - {429}
+
+
+def _reason(response: httpx.Response) -> str | None:
+    """The `reason` a provider gives for refusing a request, when its answer has one."""
+    try:
+        reason = response.json().get("reason")
+    except (ValueError, AttributeError):
+        return None
+    return reason[:200] if isinstance(reason, str) else None
 
 
 def get_json(
@@ -52,6 +64,10 @@ def get_json(
             continue
 
         status = response.status_code
+        if status >= 400 and (reason := _reason(response)):
+            # Why a provider refuses is worth a log line (Open-Meteo says which of its limits was
+            # reached). Only its own `reason` text is logged: never the URL, which can hold a key.
+            logger.warning("%s answered HTTP %s: %s", provider, status, reason)
         if status in retry_statuses and not is_last:
             sleep(backoff_s * 2**attempt)
             continue
