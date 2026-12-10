@@ -26,3 +26,7 @@ dist/
 
 # Tools
 graphify-out/
+
+# Private planning notes (not part of the deliverable)
+control/
+CLAUDE.local.md
