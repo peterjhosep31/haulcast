@@ -79,17 +79,20 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
           ))}
       </div>
 
-      <dl className="miles">
-        {listed.map((segment) => (
-          <div key={segment.key} className="miles__row">
-            <dt>
-              <span className="swatch" style={{ background: segment.color }} aria-hidden="true" />
-              {segment.label}
-            </dt>
-            <dd>{milesLabel(segment.miles)}</dd>
-          </div>
-        ))}
-      </dl>
+      {/* The miles by level only for the route being looked at: the others stay short, so the three fit on screen. */}
+      {selected && (
+        <dl className="miles">
+          {listed.map((segment) => (
+            <div key={segment.key} className="miles__row">
+              <dt>
+                <span className="swatch" style={{ background: segment.color }} aria-hidden="true" />
+                {segment.label}
+              </dt>
+              <dd>{milesLabel(segment.miles)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
 
       <p className="card__risk">
         <span>

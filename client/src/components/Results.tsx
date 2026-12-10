@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { formatDateTime, formatWeight } from '../lib/format'
 import { recommendedRoute } from '../lib/routes'
 import type { CheckpointRef, Route, TripPlan } from '../types/trip'
@@ -13,6 +14,8 @@ interface Props {
   onOpenCheckpoint: (ref: CheckpointRef) => void
   /** A newer plan is being fetched: this one is shown dimmed. */
   stale: boolean
+  /** Shows the trip form again. Given only while the form is out of the way. */
+  onEdit?: () => void
 }
 
 /** Best route first, routes that cross No Travel conditions last. */
@@ -22,15 +25,30 @@ function inRankOrder(plan: TripPlan): Route[] {
   return [...plan.routes].sort((a, b) => position(a.id) - position(b.id) || a.id.localeCompare(b.id))
 }
 
-export function Results({ plan, selectedId, onSelect, onOpenCheckpoint, stale }: Props) {
+export function Results({ plan, selectedId, onSelect, onOpenCheckpoint, stale, onEdit }: Props) {
   const best = recommendedRoute(plan)
+  const title = useRef<HTMLHeadingElement>(null)
+
+  // The form that had the keyboard focus folds away with the plan: the focus goes to the answer.
+  useEffect(() => {
+    if (document.activeElement === document.body || document.activeElement?.closest('[hidden]')) {
+      title.current?.focus({ preventScroll: true })
+    }
+  }, [plan])
 
   return (
     <div className={`results${stale ? ' results--stale' : ''}`} aria-busy={stale}>
       <section aria-labelledby="trip-title">
-        <h2 id="trip-title" className="places">
-          {plan.origin.name} → {plan.destination.name}
-        </h2>
+        <div className="places__row">
+          <h2 id="trip-title" ref={title} tabIndex={-1} className="places">
+            {plan.origin.name} → {plan.destination.name}
+          </h2>
+          {onEdit && (
+            <button type="button" className="places__edit" onClick={onEdit}>
+              Edit trip
+            </button>
+          )}
+        </div>
         <p className="places__meta">
           Departs {formatDateTime(plan.departure)} · load {formatWeight(plan.load_lb)}
         </p>

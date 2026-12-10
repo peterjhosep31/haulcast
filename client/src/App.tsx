@@ -23,6 +23,8 @@ function App() {
   // Choices belong to one plan: they are dropped when a new plan arrives.
   const [choice, setChoice] = useState<{ plan: TripPlan; id: string } | null>(null)
   const [opened, setOpened] = useState<{ plan: TripPlan; ref: CheckpointRef } | null>(null)
+  // The plan whose form the driver reopened with "Edit trip".
+  const [editing, setEditing] = useState<TripPlan | null>(null)
 
   const defaultId = plan ? (plan.recommendation.route_id ?? plan.routes[0]?.id ?? null) : null
   const selectedId = plan && choice?.plan === plan ? choice.id : defaultId
@@ -36,6 +38,13 @@ function App() {
   const openCheckpoint = (ref: CheckpointRef | null) => setOpened(plan && ref ? { plan, ref } : null)
 
   const loading = status === 'loading'
+  // Once a plan is on screen the form steps aside so the answer is in view. It stays mounted,
+  // so nothing typed is lost, and it comes back for a new trip or when the server refuses one.
+  const formFolded = plan !== null && editing !== plan && !loading && !error
+  const editTrip = () => {
+    setEditing(plan)
+    window.requestAnimationFrame(() => document.getElementById('origin')?.focus())
+  }
 
   return (
     <div className="app">
@@ -45,7 +54,9 @@ function App() {
           <p>Weather-aware truck routing</p>
         </header>
 
-        <TripForm loading={loading} serverError={error} onSubmit={submit} />
+        <div hidden={formFolded}>
+          <TripForm loading={loading} serverError={error} onSubmit={submit} />
+        </div>
 
         <PlanStatus loading={loading} server={server.status} preview={preview} onCancel={cancel} />
 
@@ -57,6 +68,7 @@ function App() {
             onSelect={selectRoute}
             onOpenCheckpoint={openCheckpoint}
             stale={loading}
+            onEdit={formFolded ? editTrip : undefined}
           />
         )}
         {!plan && !preview && !loading && (
