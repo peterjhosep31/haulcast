@@ -19,7 +19,8 @@ from trips.providers.base import (
 from trips.providers.http import RETRY_SERVER_ERRORS_ONLY, get_json
 from trips.providers.singleflight import SingleFlight
 from trips.providers.openmeteo import OpenMeteoClient, cell_of
-from trips.providers.tomtom import TomTomClient
+from trips.domain.geo import offset_midpoint
+from trips.providers.tomtom import DETOUR_OFFSETS, TomTomClient
 
 SECRET = "secret-test-key"
 DALLAS = Place("Dallas, TX", 32.78, -96.80)
@@ -167,6 +168,12 @@ def tt_route(length_mi: float, duration_s: float, legs: list[list[tuple[float, f
 
 
 STRAIGHT = [[(32.78, -96.80), (36.0, -100.0), (39.74, -104.99)]]
+
+
+def road(lon: float) -> list[tuple[float, float]]:
+    """A straight road north along longitude `lon`, a point every mile: roads at other
+    longitudes (a degree is about 55 mi) share no ground."""
+    return [(32.0 + mile / 69.09, lon) for mile in range(100)]
 
 
 def tt_place(name, lat, lon, result_type="Geography", confidence=1.0):
@@ -340,20 +347,36 @@ class TomTomRoutesTests(TestCase):
         caches["routes"].clear()
         self.requests: list[httpx.Request] = []
 
-    def client(self, main_routes, forced=None, forced_status=200):
-        """`main_routes` answer the origin-destination call; `forced` answers each detour call."""
-        forced = list(forced or [])
+    def client(self, main_routes, detours=None, detour_status=200):
+        """`main_routes` answer the origin-destination call.
+
+        Each detour call goes through a point beside the straight line; `detours` maps the
+        point's offset (see DETOUR_OFFSETS) to the TomTom route it answers. Points left out
+        are "off the road network" (HTTP 400), or every detour answers `detour_status` if that is not 200.
+        """
+        detours = detours or {}
+        offsets = {
+            f"{lat:.6f},{lon:.6f}": offset
+            for offset in DETOUR_OFFSETS
+            for lat, lon in [offset_midpoint([DALLAS.latlon, DENVER.latlon], offset)]
+        }
 
         def handler(request):
             self.requests.append(request)
-            locations = unquote(request.url.path).split("/")[4].count(":") + 1
-            if locations == 2:
+            path = unquote(request.url.path).split("/")[4]
+            if path.count(":") == 1:
                 return httpx.Response(200, json={"routes": main_routes})
-            if forced_status != 200:
-                return httpx.Response(forced_status, json={"error": {}})
-            return httpx.Response(200, json={"routes": [forced.pop(0)]})
+            if detour_status != 200:
+                return httpx.Response(detour_status, json={"error": {}})
+            route = detours.get(offsets[path.split(":")[1]])
+            if route is None:
+                return httpx.Response(400, json={"error": {}})
+            return httpx.Response(200, json={"routes": [route]})
 
         return TomTomClient(SECRET, client=mock_client(handler), sleep=no_sleep)
+
+    def detour_requests(self):
+        return [r for r in self.requests if unquote(r.url.path).split("/")[4].count(":") == 2]
 
     def test_three_routes_need_one_call(self):
         routes = self.client([
@@ -388,83 +411,123 @@ class TomTomRoutesTests(TestCase):
         self.assertFalse(route.forced)
 
     def test_fills_missing_routes_with_detours(self):
-        routes = self.client(
-            [tt_route(800, 40_000, STRAIGHT)],
-            forced=[tt_route(850, 42_000, STRAIGHT), tt_route(900, 44_000, STRAIGHT)],
-        ).routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+        client = self.client(
+            [tt_route(800, 40_000, [road(-97.0)])],
+            detours={0.15: tt_route(850, 42_000, [road(-98.0)]), -0.15: tt_route(900, 44_000, [road(-99.0)])},
+        )
+
+        routes = client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
 
         self.assertEqual([round(r.distance_mi) for r in routes], [800, 850, 900])
         self.assertEqual([r.forced for r in routes], [False, True, True])
-        self.assertEqual(len(self.requests), 3)
+        self.assertEqual(len(self.detour_requests()), len(DETOUR_OFFSETS))  # all at once
 
-    def test_drops_duplicate_detour(self):
-        routes = self.client(
-            [tt_route(800, 40_000, STRAIGHT)],
-            forced=[tt_route(803, 40_100, STRAIGHT), tt_route(900, 44_000, STRAIGHT)],
-        ).routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+    def test_detours_go_through_points_beside_the_straight_line(self):
+        self.client([tt_route(800, 40_000, [road(-97.0)])]).routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+
+        vias = {unquote(r.url.path).split("/")[4].split(":")[1] for r in self.detour_requests()}
+        expected = {
+            f"{lat:.6f},{lon:.6f}"
+            for offset in DETOUR_OFFSETS
+            for lat, lon in [offset_midpoint([DALLAS.latlon, DENVER.latlon], offset)]
+        }
+        self.assertEqual(vias, expected)
+
+    def test_detours_ask_not_to_reuse_roads(self):
+        self.client([tt_route(800, 40_000, [road(-97.0)])]).routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+
+        self.assertNotIn("avoid", self.requests[0].url.params)
+        self.assertEqual({r.url.params["avoid"] for r in self.detour_requests()}, {"alreadyUsedRoads"})
+
+    def test_keeps_the_detours_that_follow_the_most_different_roads(self):
+        half_shared = [(32.0 + m / 69.09, -97.0 if m < 50 else -98.5) for m in range(100)]
+        client = self.client(
+            [tt_route(800, 40_000, [road(-97.0)])],
+            detours={
+                0.15: tt_route(820, 41_000, [road(-97.0)]),  # the main road again
+                -0.15: tt_route(900, 44_000, [road(-99.0)]),  # a road of its own
+                0.08: tt_route(870, 43_000, [half_shared]),  # half on the main road
+            },
+        )
+
+        routes = client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+
+        self.assertEqual([round(r.distance_mi) for r in routes], [800, 900, 870])
+
+    def test_when_nothing_is_different_the_least_similar_route_is_still_offered(self):
+        # Three routes are expected: a route over mostly the same ground (measured: 90 %, 90 mi
+        # on the main road and then 2 mi beside it) beats showing fewer.
+        mostly_main_road = [(32.0 + m / 69.09, -97.0 if m < 90 else -97.03) for m in range(100)]
+        client = self.client(
+            [tt_route(800, 40_000, [road(-97.0)])],
+            detours={0.15: tt_route(830, 41_000, [mostly_main_road])},
+        )
+
+        routes = client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+
+        self.assertEqual([round(r.distance_mi) for r in routes], [800, 830])
+
+    def test_a_detour_over_the_same_roads_is_the_same_route(self):
+        client = self.client(
+            [tt_route(800, 40_000, [road(-97.0)])],
+            detours={0.15: tt_route(830, 41_000, [road(-97.0)]), -0.15: tt_route(900, 44_000, [road(-99.0)])},
+        )
+
+        routes = client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
 
         self.assertEqual([round(r.distance_mi) for r in routes], [800, 900])
 
-    def test_detours_ask_not_to_reuse_roads(self):
-        self.client(
-            [tt_route(800, 40_000, STRAIGHT)],
-            forced=[tt_route(850, 42_000, STRAIGHT), tt_route(900, 44_000, STRAIGHT)],
-        ).routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
+    def test_a_different_road_of_almost_the_same_length_is_an_alternative(self):
+        # Grand Junction instead of Wyoming: 618 mi against 616.
+        client = self.client(
+            [tt_route(616, 31_000, [road(-97.0)])],
+            detours={0.15: tt_route(618, 33_000, [road(-98.0)])},
+        )
 
-        main, *detours = self.requests
-        self.assertNotIn("avoid", main.url.params)
-        self.assertEqual({d.url.params["avoid"] for d in detours}, {"alreadyUsedRoads"})
+        routes = client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
 
-    def test_a_detour_that_drives_to_a_dead_end_and_back_is_dropped_and_retried_nearer(self):
-        out = [(32.0 + m / 69.09, -97.0) for m in range(60)]
-        dead_end = tt_route(900, 45_000, [out + out[::-1]])
-        real = tt_route(850, 42_000, STRAIGHT)
-        client = self.client([tt_route(800, 40_000, STRAIGHT)], forced=[dead_end, real])
-        main = client.main_route(DALLAS, DENVER, FUTURE, 40_000)
-        self.requests.clear()
+        self.assertEqual([round(r.distance_mi) for r in routes], [616, 618])
 
-        route = client._detour(1, main, DALLAS, DENVER, FUTURE, 40_000)
+    def test_a_detour_far_longer_than_the_main_route_is_not_offered(self):
+        client = self.client(
+            [tt_route(800, 40_000, [road(-97.0)])],
+            detours={0.15: tt_route(1_300, 70_000, [road(-98.0)])},
+        )
+        self.assertEqual(len(client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)), 1)
 
-        self.assertAlmostEqual(route.distance_mi, 850)
-        vias = [unquote(r.url.path).split("/")[4].split(":")[1] for r in self.requests]
-        self.assertEqual(len(vias), 2)
-        self.assertNotEqual(vias[0], vias[1])  # the second try goes through a nearer point
+    def test_a_detour_that_drives_to_a_dead_end_and_back_is_dropped(self):
+        out = [(32.0 + m / 69.09, -98.0) for m in range(60)]
+        client = self.client(
+            [tt_route(800, 40_000, [road(-97.0)])],
+            detours={
+                0.15: tt_route(900, 45_000, [out + out[::-1]]),
+                -0.15: tt_route(850, 42_000, [road(-99.0)]),
+            },
+        )
 
-    def test_a_detour_that_always_backtracks_is_given_up(self):
-        out = [(32.0 + m / 69.09, -97.0) for m in range(60)]
-        dead_end = tt_route(900, 45_000, [out + out[::-1]])
-        client = self.client([tt_route(800, 40_000, STRAIGHT)], forced=[dead_end, dead_end])
-        main = client.main_route(DALLAS, DENVER, FUTURE, 40_000)
+        routes = client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)
 
-        self.assertIsNone(client._detour(1, main, DALLAS, DENVER, FUTURE, 40_000))
+        self.assertEqual([round(r.distance_mi) for r in routes], [800, 850])
 
-    def test_a_point_off_the_road_network_is_retried_nearer_but_a_timeout_is_not(self):
-        statuses = iter([400, 200])
-
-        def handler(request):
-            if unquote(request.url.path).split("/")[4].count(":") == 1:
-                return httpx.Response(200, json={"routes": [tt_route(800, 40_000, STRAIGHT)]})
-            status = next(statuses)
-            return httpx.Response(status, json={"routes": [tt_route(850, 42_000, STRAIGHT)]} if status == 200 else {"error": {}})
-
-        client = TomTomClient(SECRET, client=mock_client(handler), sleep=no_sleep)
-        main = client.main_route(DALLAS, DENVER, FUTURE, 40_000)
-        self.assertAlmostEqual(client._detour(1, main, DALLAS, DENVER, FUTURE, 40_000).distance_mi, 850)
-
-        def slow(request):
-            if unquote(request.url.path).split("/")[4].count(":") == 1:
-                return httpx.Response(200, json={"routes": [tt_route(800, 40_000, STRAIGHT)]})
-            raise httpx.ReadTimeout("slow", request=request)
-
-        slow_client = TomTomClient(SECRET, client=mock_client(slow), sleep=no_sleep)
-        slow_main = slow_client.main_route(DALLAS, DENVER, FUTURE, 40_000)
-        self.assertIsNone(slow_client._detour(1, slow_main, DALLAS, DENVER, FUTURE, 40_000))
-
-    def test_failed_detour_is_skipped(self):
-        routes = self.client([tt_route(800, 40_000, STRAIGHT)], forced_status=400).routes(
+    def test_failed_detours_are_skipped(self):
+        routes = self.client([tt_route(800, 40_000, STRAIGHT)], detour_status=400).routes(
             DALLAS, DENVER, FUTURE, load_lb=40_000
         )
         self.assertEqual(len(routes), 1)
+
+    def test_a_detour_that_times_out_is_not_retried(self):
+        calls = []
+
+        def handler(request):
+            if unquote(request.url.path).split("/")[4].count(":") == 1:
+                return httpx.Response(200, json={"routes": [tt_route(800, 40_000, [road(-97.0)])]})
+            calls.append(request)
+            raise httpx.ReadTimeout("slow", request=request)
+
+        client = TomTomClient(SECRET, client=mock_client(handler), sleep=no_sleep)
+
+        self.assertEqual(len(client.routes(DALLAS, DENVER, FUTURE, load_lb=40_000)), 1)
+        self.assertEqual(len(calls), len(DETOUR_OFFSETS))
 
     def test_no_route(self):
         def handler(request):

@@ -133,3 +133,24 @@ def backtrack_mi(points: list[LatLon], cell_deg: float = 0.01, min_gap_mi: float
         elif index > 0 and cumulative[index] - earlier >= min_gap_mi:
             repeated += cumulative[index] - cumulative[index - 1]
     return repeated
+
+
+def shared_fraction(route: list[LatLon], other: list[LatLon], cell_deg: float = 0.01) -> float:
+    """The share of `route`'s length that runs over the same ground as `other`, from 0 to 1.
+
+    A point of `route` is on the same ground when `other` has a point in its cell
+    of about 0.7 mi or in one next to it, so within about a mile. Two routes on
+    the same road (or on the two carriageways of a highway, even when the road
+    runs along the edge of a cell) share it; roads several miles apart do not.
+    """
+    cumulative = cumulative_mi(route)
+    if cumulative[-1] == 0:
+        return 0.0
+    covered = {(floor(lat / cell_deg), floor(lon / cell_deg)) for lat, lon in other}
+    shared = 0.0
+    for index in range(1, len(route)):
+        lat, lon = route[index]
+        row, column = floor(lat / cell_deg), floor(lon / cell_deg)
+        if any((row + dr, column + dc) in covered for dr in (-1, 0, 1) for dc in (-1, 0, 1)):
+            shared += cumulative[index] - cumulative[index - 1]
+    return shared / cumulative[-1]

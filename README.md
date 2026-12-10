@@ -111,6 +111,10 @@ A free server sleeps when idle. The page asks `/api/health/` as soon as it opens
 - **The truck** shows where the selected route's truck will be at the slider's time, placed on the road from the checkpoints' ETAs. **Play** runs through the 48 hours in about 10 seconds.
 - The shaded area is made of blurred circles, one per cell, each coloured by its own risk. It does not use MapLibre's `heatmap` layer, which adds up nearby points: there the colour depends on how many cells are close together, so a corridor that is uniformly High could be drawn as No Travel where routes meet.
 
+## How the three routes are made
+
+TomTom is asked for the fastest truck route and up to two alternatives. When it offers fewer than three (common on long trips), Haulcast makes the rest by routing through points beside the middle of the **straight line** from origin to destination (15% and 8% of its length, to each side). All four calls go out at once, and the routes kept are the ones that share the least road with the routes already chosen, so the three options are different ways to go, not the same road with a detour. Routes that drive out to a dead end and back, or follow the same road as another, are dropped. Routes made this way are flagged as a **Detour** in the app.
+
 ## API
 
 | Method | Path | Description |

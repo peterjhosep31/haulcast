@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from trips.domain.geo import backtrack_mi, cumulative_mi
+from trips.domain.geo import backtrack_mi, cumulative_mi, shared_fraction
 
 MI_PER_DEG_LAT = 69.09
 
@@ -43,3 +43,33 @@ class BacktrackTests(TestCase):
     def test_too_few_points(self):
         self.assertEqual(backtrack_mi([]), 0.0)
         self.assertEqual(backtrack_mi([(30.0, -97.0)]), 0.0)
+
+
+class SharedFractionTests(TestCase):
+    def test_the_same_road_is_all_shared(self):
+        self.assertAlmostEqual(shared_fraction(north(50), north(50)), 1.0, places=2)
+
+    def test_a_road_a_degree_away_shares_nothing(self):
+        self.assertEqual(shared_fraction(north(50, lon=-98.0), north(50, lon=-97.0)), 0.0)
+
+    def test_the_two_carriageways_of_a_highway_are_the_same_ground(self):
+        self.assertAlmostEqual(shared_fraction(north(50, lon=-97.001), north(50, lon=-97.0)), 1.0, places=2)
+
+    def test_half_on_the_same_road(self):
+        # 25 mi on the road, a 6 mi hop to a road beside it, then 25 mi on that one.
+        other_road = [(30.0 + (25 + mile) / MI_PER_DEG_LAT, -97.1) for mile in range(26)]
+        route = north(25) + other_road
+
+        self.assertAlmostEqual(shared_fraction(route, north(50)), 25 / 56, delta=0.03)
+
+    def test_a_road_a_few_miles_away_is_not_the_same_ground(self):
+        self.assertEqual(shared_fraction(north(50, lon=-97.1), north(50, lon=-97.0)), 0.0)
+
+    def test_it_is_a_share_of_the_first_route_only(self):
+        short, long = north(20), north(100)
+
+        self.assertAlmostEqual(shared_fraction(short, long), 1.0, places=2)
+        self.assertAlmostEqual(shared_fraction(long, short), 0.2, delta=0.03)
+
+    def test_nothing_to_measure(self):
+        self.assertEqual(shared_fraction([(30.0, -97.0)], north(10)), 0.0)
