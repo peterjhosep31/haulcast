@@ -1,7 +1,7 @@
 """Django settings for the Haulcast API.
 
 Every value that changes between environments is read from the environment
-(or from server/.env in local development). See server/.env.example.
+(or from server/.env in local development). See server/env.example.
 
 The defaults are the safe ones: with nothing set the server runs as production
 (debug off, no insecure secret key, nobody trusted as a proxy). Local development

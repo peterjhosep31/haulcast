@@ -50,8 +50,11 @@ Requirements: Python 3.12+ and Node.js 20+.
 cd server
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+cp env.example .env        # then put your TomTom key in .env (TOMTOM_API_KEY=...)
 .venv/bin/python manage.py runserver 8020
 ```
+
+`env.example` already sets `DJANGO_DEBUG=true`, which local development needs: without it the server starts as production and asks for a `DJANGO_SECRET_KEY`. The TomTom key is free ([developer.tomtom.com](https://developer.tomtom.com)); without it no trip can be planned.
 
 **Client** (in a second terminal)
 
@@ -67,7 +70,7 @@ The first time the map is opened the base map tiles take a few seconds to load; 
 
 ## Environment variables
 
-**Server** (`server/.env`)
+**Server** (`server/.env`, start from `server/env.example`)
 
 | Variable | Default | Description |
 |---|---|---|
