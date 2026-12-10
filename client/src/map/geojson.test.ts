@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { sampleLine } from '../lib/heatFocus'
 import { makeCheckpoint, makeHeatmapCell, makeRoute } from '../test-utils'
 import type { HeatmapCell } from '../types/trip'
 import {
@@ -84,6 +85,20 @@ describe('geojson', () => {
       const properties = heatmapGeoJson(cells).features[0].properties
       expect('h2' in properties).toBe(false)
       expect(Object.keys(properties)).toHaveLength(48)
+    })
+
+    it('marks the points that lie on each route', () => {
+      // A road along latitude 41 through the first cell; the second cell is a degree south (~69 miles).
+      const road: [number, number][] = [[-106, 41], [-104, 41]]
+      const data = heatmapGeoJson(cells, { A: sampleLine(road), B: sampleLine([[-106, 45], [-104, 45]]) }, 15)
+      expect(data.features[0].properties.near_A).toBe(1)
+      expect(data.features[1].properties.near_A).toBe(0)
+      expect(data.features[0].properties.near_B).toBe(0)
+      expect(Object.keys(data.features[1].properties)).toHaveLength(51)
+    })
+
+    it('adds no route properties when no routes are given', () => {
+      expect(Object.keys(heatmapGeoJson(cells).features[0].properties).some((key) => key.startsWith('near_'))).toBe(false)
     })
 
     it('finds the average latitude, with a default for no cells', () => {

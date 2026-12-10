@@ -1,3 +1,4 @@
+import { isNearLine } from '../lib/heatFocus'
 import type { HeatmapCell, LngLat, Route, TripPreview } from '../types/trip'
 
 // Minimal GeoJSON types, so the app does not depend on @types/geojson.
@@ -113,17 +114,33 @@ function nearestDistanceSq(point: LngLat, points: LngLat[]): number {
   return nearest
 }
 
-/** The heatmap as points with one property per hour: `h0` ... `h48`. Hours with no forecast are left out. */
-export function heatmapGeoJson(cells: HeatmapCell[]): Collection<PointGeometry, Record<string, number>> {
+/** The name of the property telling whether a heatmap point lies on a route: `near_A`, `near_B`... */
+export const nearProperty = (routeId: string) => `near_${routeId}`
+
+/**
+ * The heatmap as points with one property per hour: `h0` ... `h48`. Hours with no forecast are left out.
+ * When the routes' sampled lines are given, each point also says (1 or 0) whether it lies within `nearMi`
+ * of each route, so the map can fade the weather of the routes that are not selected.
+ */
+export function heatmapGeoJson(
+  cells: HeatmapCell[],
+  routeLines: Record<string, LngLat[]> = {},
+  nearMi = 0,
+): Collection<PointGeometry, Record<string, number>> {
+  const ids = Object.keys(routeLines)
   return {
     type: 'FeatureCollection',
-    features: cells.map((cell) => ({
-      type: 'Feature' as const,
-      geometry: { type: 'Point' as const, coordinates: [cell.lon, cell.lat] as LngLat },
-      properties: Object.fromEntries(
-        cell.index.flatMap((value, hour) => (value === null ? [] : [[`h${hour}`, value] as const])),
-      ),
-    })),
+    features: cells.map((cell) => {
+      const point: LngLat = [cell.lon, cell.lat]
+      return {
+        type: 'Feature' as const,
+        geometry: { type: 'Point' as const, coordinates: point },
+        properties: {
+          ...Object.fromEntries(cell.index.flatMap((value, hour) => (value === null ? [] : [[`h${hour}`, value] as const]))),
+          ...Object.fromEntries(ids.map((id) => [nearProperty(id), isNearLine(point, routeLines[id], nearMi) ? 1 : 0])),
+        },
+      }
+    }),
   }
 }
 

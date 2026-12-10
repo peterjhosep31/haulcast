@@ -13,6 +13,7 @@ import type { MapPicker } from '../hooks/useMapPicker'
 import { FIELD_LETTER } from '../lib/picking'
 import { formatDateTime } from '../lib/format'
 import { hourTimeMs } from '../lib/forecast'
+import { sampleLine } from '../lib/heatFocus'
 import { conditionsAt, nearestCell } from '../lib/heatmapWeather'
 import { routeById } from '../lib/routes'
 import { checkpointNear } from '../lib/sector'
@@ -42,6 +43,7 @@ import {
   PREVIEW_SOURCE,
   ROUTES_SOURCE,
   checkpointLayers,
+  heatNearMi,
   previewLayers,
   routeLayers,
 } from './layers'
@@ -140,7 +142,10 @@ export default function TripMap({
   const tags = useMemo(() => (routes ? routeTagPositions(routes) : {}), [routes])
   const previewData = useMemo(() => (preview && !plan ? previewGeoJson(preview) : null), [preview, plan])
   const heatPoints = plan?.heatmap.cells
-  const heatData = useMemo(() => heatmapGeoJson(heatmap.cells), [heatmap.cells])
+  // Each route as a sparse line, to tell which heatmap points lie on the selected route.
+  const routeLines = useMemo(() => Object.fromEntries((routes ?? []).map((route) => [route.id, sampleLine(route.geometry)])), [routes])
+  const heatNear = plan ? heatNearMi(plan.heatmap.spacing_mi) : 0
+  const heatData = useMemo(() => heatmapGeoJson(heatmap.cells, routeLines, heatNear), [heatmap.cells, routeLines, heatNear])
   const heatLatitude = useMemo(() => heatmapLatitude(heatPoints ?? []), [heatPoints])
   // The slider and the truck work from the moment the plan arrives; the colours fill in as chunks load.
   const hasHeatmap = !!plan && plan.heatmap.hours > 0 && (heatPoints?.length ?? 0) > 0
@@ -283,6 +288,7 @@ export default function TripMap({
                 data={heatData}
                 hour={clock.hour}
                 latitude={heatLatitude}
+                selectedId={selectedId ?? ''}
                 spacingMi={plan.heatmap.spacing_mi}
                 beforeId={labelsId}
               />

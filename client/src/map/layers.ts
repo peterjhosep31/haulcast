@@ -2,6 +2,7 @@ import type { LayerProps } from '@vis.gl/react-maplibre'
 import type { ExpressionSpecification } from 'maplibre-gl'
 import { DOT_OUTLINE, HEAT_OPACITY, HEAT_STOPS, HEAT_UNKNOWN_OPACITY, NO_FORECAST, RISK_LEVELS } from '../lib/risk'
 import type { CheckpointRef } from '../types/trip'
+import { nearProperty } from './geojson'
 
 export const ROUTES_SOURCE = 'routes'
 export const CHECKPOINTS_SOURCE = 'checkpoints'
@@ -47,9 +48,9 @@ export function routeLayers(selectedId: string): LayerProps[] {
       filter: notSelected(selectedId, 'id'),
       layout: lineLayout,
       paint: {
-        'line-color': '#8a96a3',
-        'line-width': expression(['interpolate', ['linear'], ['zoom'], 3, 1.5, 9, 4]),
-        'line-opacity': 0.9,
+        'line-color': '#a3adb8',
+        'line-width': expression(['interpolate', ['linear'], ['zoom'], 3, 1.2, 9, 3]),
+        'line-opacity': 0.6,
       },
     },
     {
@@ -123,10 +124,10 @@ export function checkpointLayers(selectedId: string, open: CheckpointRef | null)
       paint: {
         'circle-radius': radius(0.5, 0.8),
         'circle-color': colorByLevel,
-        'circle-opacity': 0.85,
+        'circle-opacity': 0.45,
         'circle-stroke-color': DOT_OUTLINE,
         'circle-stroke-width': 1,
-        'circle-stroke-opacity': 0.5,
+        'circle-stroke-opacity': 0.3,
       },
     },
     {
@@ -179,8 +180,17 @@ function heatRadius(latitude: number, spacingMi: number): ExpressionSpecificatio
   ])
 }
 
-/** The layer for one hour of the slider; its expressions read the property `h{hour}`. */
-export function heatLayer(hour: number, latitude: number, spacingMi: number): LayerProps {
+/** How much of its opacity the weather of a route that is not selected keeps. */
+export const OTHER_ROUTE_HEAT = 0.3
+
+/** How far from a route (in miles) a heatmap point still counts as that route's weather. */
+export const heatNearMi = (spacingMi: number) => heatRadiusMi(spacingMi) * 0.75
+
+/**
+ * The layer for one hour of the slider; its expressions read the property `h{hour}`.
+ * The weather around the routes that are not selected is faded so the chosen route stands out.
+ */
+export function heatLayer(hour: number, latitude: number, spacingMi: number, selectedId: string): LayerProps {
   const key = `h${hour}`
   const value = ['get', key]
   const has = ['has', key]
@@ -197,10 +207,9 @@ export function heatLayer(hour: number, latitude: number, spacingMi: number): La
       'circle-blur': 0.85,
       'circle-color': expression(['case', has, ['interpolate', ['linear'], value, ...HEAT_STOPS.flat()], NO_FORECAST.color]),
       'circle-opacity': expression([
-        'case',
-        has,
-        ['interpolate', ['linear'], value, ...HEAT_OPACITY.flat()],
-        HEAT_UNKNOWN_OPACITY,
+        '*',
+        ['case', ['==', ['get', nearProperty(selectedId)], 0], OTHER_ROUTE_HEAT, 1],
+        ['case', has, ['interpolate', ['linear'], value, ...HEAT_OPACITY.flat()], HEAT_UNKNOWN_OPACITY],
       ]),
       'circle-pitch-alignment': 'map',
     },
