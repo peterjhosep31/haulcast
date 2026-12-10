@@ -4,7 +4,7 @@ Weather-aware truck routing. Given an origin, a destination, a departure time an
 a load weight, Haulcast compares three routes, forecasts the weather at each
 checkpoint for the time the truck will reach it, and recommends the safest one.
 
-> Work in progress: the project structure is in place; features are being built.
+**Live app:** https://haulcast.vercel.app (the API sleeps when idle: the first request after a quiet period can take about a minute).
 
 ## Stack
 
@@ -73,6 +73,25 @@ The first time the map is opened the base map tiles take a few seconds to load; 
 - **API on Render:** a Blueprint (`render.yaml`) describes the web service: `gunicorn` with one process and 8 threads (the caches and the rate limit live in memory, so one process keeps them whole), a generated `DJANGO_SECRET_KEY`, `TRUSTED_PROXY_COUNT=1` and Render's own host name allowed automatically. In the dashboard set `TOMTOM_API_KEY` and `CORS_ALLOWED_ORIGINS` (the client's origin).
 - **Client on Vercel:** root directory `client`, framework Vite, and the variable `VITE_API_URL` set to the API's origin. `client/vercel.json` adds the security headers and a CSP that allows the API on `*.onrender.com`.
 - **Free tier:** Render puts an idle service to sleep and waking it takes about a minute. The page asks `/api/health/` when it opens and says so while it waits; an external pinger (cron-job.org, every 10 minutes) keeps it awake.
+- **Weather through a small proxy:** Open-Meteo limits its free API per IP address (10,000 calls a day), and Render's addresses are shared with many other apps, so on Render the limit is often already used up (the API then answers `503 weather_limit`). The fix is to send the weather requests through a Cloudflare Worker, which has its own quota. Create a Worker, paste the code below with `SECRET` replaced by a long random string, and set `OPEN_METEO_BASE_URL` on Render to `https://<worker>.workers.dev/<SECRET>/v1`. The secret in the path keeps the Worker from being used as an open proxy, and it only forwards `GET /v1/forecast`.
+
+```js
+export default {
+  async fetch(request) {
+    const url = new URL(request.url)
+    const [, secret, version, endpoint, ...rest] = url.pathname.split('/')
+    if (request.method !== 'GET' || secret !== 'SECRET' || version !== 'v1' || endpoint !== 'forecast' || rest.length)
+      return new Response('Not found', { status: 404 })
+    const target = new URL('https://api.open-meteo.com/v1/forecast')
+    target.search = url.search
+    const answer = await fetch(target, { cf: { cacheTtl: 600, cacheEverything: true } })
+    return new Response(answer.body, {
+      status: answer.status,
+      headers: { 'content-type': answer.headers.get('content-type') || 'application/json' },
+    })
+  },
+}
+```
 
 ## Environment variables
 
@@ -88,7 +107,7 @@ The first time the map is opened the base map tiles take a few seconds to load; 
 | `SECURE_SSL_REDIRECT` | `true` (off in debug) | Redirect HTTP to HTTPS; the proxy's `X-Forwarded-Proto` is trusted |
 | `TOMTOM_API_KEY` | empty | **Required.** TomTom key for geocoding and truck routing ([free account](https://developer.tomtom.com)) |
 | `TOMTOM_BASE_URL` | `https://api.tomtom.com` | |
-| `OPEN_METEO_BASE_URL` | `https://api.open-meteo.com/v1` | Open-Meteo needs no key |
+| `OPEN_METEO_BASE_URL` | `https://api.open-meteo.com/v1` | Open-Meteo needs no key. On a shared host, point it at a proxy (see Deploy) |
 | `PLAN_RATE_LIMIT` | `20/min` | Trip plans allowed per client IP |
 | `PREVIEW_RATE_LIMIT` | `40/min` | First-route previews allowed per client IP |
 | `HEATMAP_RATE_LIMIT` | `60/min` | Heatmap chunks allowed per client IP |
