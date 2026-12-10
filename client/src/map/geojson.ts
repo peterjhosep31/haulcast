@@ -76,32 +76,43 @@ export function linesBounds(lines: LngLat[][]): Bounds | null {
 }
 
 /**
- * Where to put each route's letter tag: the point of the middle of the route
- * that is farthest from the other routes, so the tags do not pile up where
- * the routes share a road.
+ * Where to put each route's tag. A tag goes on the point of its route that is farthest from the
+ * other routes' roads (so tags do not sit where the routes share a road) and, among those, farthest
+ * from the tags already placed (so routes that run together do not pile their tags on one spot).
  */
 export function routeTagPositions(routes: Route[]): Record<string, LngLat> {
   const positions: Record<string, LngLat> = {}
+  const placed: LngLat[] = []
   for (const route of routes) {
     const geometry = route.geometry
     if (geometry.length === 0) continue
     const others = routes.filter((other) => other.id !== route.id).flatMap((other) => other.geometry)
-    const from = Math.floor(geometry.length * 0.2)
-    const to = Math.max(from + 1, Math.ceil(geometry.length * 0.8))
+    const from = Math.floor(geometry.length * 0.1)
+    const to = Math.max(from + 1, Math.ceil(geometry.length * 0.9))
+    const stride = Math.max(1, Math.floor((to - from) / MAX_TAG_CANDIDATES))
 
     let best = geometry[Math.floor(geometry.length / 2)]
-    let bestDistance = -1
-    for (const point of geometry.slice(from, to)) {
-      const distance = others.length === 0 ? 0 : nearestDistanceSq(point, others)
-      if (distance > bestDistance) {
+    let bestScore = -1
+    let bestApart = -1
+    for (let i = from; i < to; i += stride) {
+      const point = geometry[i]
+      const fromRoads = others.length === 0 ? Infinity : nearestDistanceSq(point, others)
+      const fromTags = placed.length === 0 ? Infinity : nearestDistanceSq(point, placed)
+      const score = Math.min(fromRoads, fromTags)
+      // The farthest from the roads and the tags; on a tie, the one farthest from the tags.
+      if (score > bestScore || (score === bestScore && fromTags > bestApart)) {
         best = point
-        bestDistance = distance
+        bestScore = score
+        bestApart = fromTags
       }
     }
     positions[route.id] = best
+    placed.push(best)
   }
   return positions
 }
+
+const MAX_TAG_CANDIDATES = 400
 
 function nearestDistanceSq(point: LngLat, points: LngLat[]): number {
   const scale = Math.cos((point[1] * Math.PI) / 180)

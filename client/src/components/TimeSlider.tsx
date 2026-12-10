@@ -102,7 +102,7 @@ export function TimeSlider({
 
       <div className="slider__ticks" aria-hidden="true">
         {ticks.map((tick) => (
-          <span key={tick}>{tick === 0 ? t('now') : `${tick} h`}</span>
+          <span key={tick}>{tick === 0 ? t('now') : `+${tick} h`}</span>
         ))}
       </div>
 

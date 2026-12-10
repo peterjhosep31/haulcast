@@ -585,14 +585,23 @@ ul {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
   cursor: pointer;
   font-family: inherit;
-  padding: 0;
+}
+
+.route-tag {
+  /* A label, not a round pin: the round A and B on the map are the trip's ends. */
+  width: auto;
+  height: 1.6rem;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  white-space: nowrap;
 }
 
 .route-tag--selected {
   background: #2f3b48;
-  width: 2rem;
-  height: 2rem;
-  font-size: 1rem;
+  height: 1.9rem;
+  padding: 0 0.75rem;
+  font-size: 0.9rem;
 }
 
 .legend {

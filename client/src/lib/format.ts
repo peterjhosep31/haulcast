@@ -16,14 +16,15 @@ export function formatDuration(seconds: number): string {
   return hours > 0 ? `${hours} h ${String(minutes).padStart(2, '0')} min` : `${minutes} min`
 }
 
-/** "Thu, Dec 10, 7:00 PM MST" (or "jue, 10 dic, 19:00 MST"), in the viewer's time zone unless one is given. */
+/** "Thu, Dec 10, 19:00 MST" (24-hour clock in both languages), in the viewer's time zone unless one is given. */
 export function formatDateTime(iso: string, timeZone?: string): string {
   return new Intl.DateTimeFormat(localeOf(), {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
-    hour: 'numeric',
+    hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23',
     timeZoneName: 'short',
     timeZone,
   }).format(new Date(iso))
@@ -31,8 +32,9 @@ export function formatDateTime(iso: string, timeZone?: string): string {
 
 export function formatTime(iso: string, timeZone?: string): string {
   return new Intl.DateTimeFormat(localeOf(), {
-    hour: 'numeric',
+    hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23',
     timeZone,
   }).format(new Date(iso))
 }

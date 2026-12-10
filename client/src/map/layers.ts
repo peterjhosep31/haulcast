@@ -43,7 +43,7 @@ const lineLayout = { 'line-cap': 'round', 'line-join': 'round' } as const
 /** The route's line and the casing around it: dark on the light map, light on the dark one. */
 const LINE_COLORS = {
   light: { line: '#2f3b48', casing: '#ffffff', other: '#a3adb8' },
-  dark: { line: '#f1f5f8', casing: '#0f1419', other: '#6f7d89' },
+  dark: { line: '#f1f5f8', casing: '#0f1419', other: '#8b99a6' },
 } as const
 
 export function routeLayers(selectedId: string, theme: Theme = 'light'): LayerProps[] {

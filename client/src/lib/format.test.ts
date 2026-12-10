@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDuration, formatMiles, formatWeight, localInputToIso, nextFullHour, toLocalInputValue } from './format'
+import { formatDateTime, formatDuration, formatMiles, formatWeight, localInputToIso, nextFullHour, toLocalInputValue } from './format'
 
 describe('format', () => {
   it('formats durations in hours and minutes', () => {
@@ -26,5 +26,12 @@ describe('format', () => {
     const iso = localInputToIso('2026-12-10T07:05')
     expect(iso).toMatch(/Z$/)
     expect(new Date(iso).getTime()).toBe(new Date(2026, 11, 10, 7, 5).getTime())
+  })
+
+  it('writes the time on a 24-hour clock, with two digits for the hour', () => {
+    expect(formatDateTime('2026-12-10T19:00:00Z', 'UTC')).toContain('19:00')
+    expect(formatDateTime('2026-12-10T06:05:00Z', 'UTC')).toContain('06:05')
+    expect(formatDateTime('2026-12-10T19:00:00Z', 'UTC')).not.toMatch(/AM|PM/)
+    expect(formatDateTime('2026-12-10T00:30:00Z', 'UTC')).toContain('00:30')
   })
 })

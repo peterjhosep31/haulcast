@@ -47,6 +47,22 @@ describe('geojson', () => {
     expect([-107, -110]).toContain(tags.B[0])
   })
 
+  it('does not pile the tags of routes that run together on one spot', () => {
+    // Three routes on the same road but for a short detour each: each tag keeps its distance.
+    const road = (detour: number): [number, number][] => {
+      const line: [number, number][] = []
+      for (let i = 0; i <= 100; i++) line.push([-105 + i * 0.1, 41 + (i > 40 && i < 60 ? detour : 0)])
+      return line
+    }
+    const tags = routeTagPositions([makeRoute('A', { geometry: road(0) }), makeRoute('B', { geometry: road(0.3) }), makeRoute('C', { geometry: road(-0.3) })])
+    const spots = [tags.A, tags.B, tags.C]
+    for (let i = 0; i < spots.length; i++) {
+      for (let j = i + 1; j < spots.length; j++) {
+        expect(Math.hypot(spots[i][0] - spots[j][0], spots[i][1] - spots[j][1])).toBeGreaterThan(0.25)
+      }
+    }
+  })
+
   it('draws the preview as one line with the route id', () => {
     const preview = {
       origin: { name: 'A', lat: 41, lon: -105 },

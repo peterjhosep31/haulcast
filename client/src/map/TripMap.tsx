@@ -252,6 +252,15 @@ export default function TripMap({
           setLabelsId(firstLabelLayer(event.target))
           setReady(true)
         }}
+        // The dark map starts on a plain background and swaps to the darkened style a moment later:
+        // the heatmap has to go under the labels of the style that is on screen, not of the first one.
+        onStyleData={(event) => {
+          try {
+            setLabelsId(firstLabelLayer(event.target))
+          } catch {
+            // The style is not ready yet: the next styledata tells.
+          }
+        }}
         // The style itself did not download (a failed tile is not this): carry on without the base map.
         onError={(event) => {
           const failedSource = (event as { sourceId?: string; tile?: unknown }).sourceId ?? (event as { tile?: unknown }).tile
@@ -316,7 +325,7 @@ export default function TripMap({
                       onOpenCheckpoint(null)
                     }}
                   >
-                    {route.id}
+                    {t('Route {id}', { id: route.id })}
                   </button>
                 </Marker>
               ) : null
