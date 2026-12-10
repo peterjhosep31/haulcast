@@ -24,7 +24,7 @@ from functools import lru_cache
 
 from django.conf import settings
 
-from .domain.checkpoints import Checkpoint, sample_checkpoints
+from .domain.checkpoints import Checkpoint, RestStop, place_rests, sample_checkpoints
 from .domain.geo import LatLon, cumulative_mi, haversine_mi, simplify
 from .domain.recommendation import (
     AssessedCheckpoint,
@@ -33,6 +33,7 @@ from .domain.recommendation import (
     recommend,
     summarize_route,
 )
+from .domain.rests import Rest, required_rests, total_rest_s
 from .domain.risk import RiskAssessment, Weather, assess, risk_index
 from .providers.base import (
     HourlyForecast,
@@ -76,6 +77,9 @@ class TripRequest:
     # Coordinates of a place the user picked from the suggestions: no need to look it up.
     origin_point: LatLon | None = None
     destination_point: LatLon | None = None
+    # Take the legal rests (see domain/rests.py) into the arrival times. Off by default: the
+    # driver is asked first, because a trip over 8 hours of driving changes a lot with them.
+    include_rests: bool = False
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,11 @@ class PlannedRoute:
     geometry: list[LatLon]  # simplified, for drawing only
     checkpoints: list[AssessedCheckpoint]
     summary: RouteSummary
+    # `duration_s` and `arrival` include the rests taken. `required_rest_s` is what the rules ask
+    # for whether or not they are taken (`rests` is empty when they are not).
+    driving_s: float
+    required_rest_s: float
+    rests: list[RestStop]
 
 
 @dataclass(frozen=True)
@@ -191,6 +200,7 @@ class TripPlanner:
             except ProviderError as error:
                 raise _provider_trip_error(error) from None
 
+        duration_s = route.duration_s + (total_rest_s(required_rests(route.duration_s)) if request.include_rests else 0)
         return TripPreview(
             request=request,
             origin=origin,
@@ -198,8 +208,8 @@ class TripPlanner:
             route=PreviewRoute(
                 id=ROUTE_IDS[0],
                 distance_mi=route.distance_mi,
-                duration_s=route.duration_s,
-                arrival=request.departure + timedelta(seconds=route.duration_s),
+                duration_s=duration_s,
+                arrival=request.departure + timedelta(seconds=duration_s),
                 geometry=simplify(route.points, GEOMETRY_TOLERANCE_DEG),
             ),
             timings_ms=timer.totals,
@@ -223,6 +233,7 @@ class TripPlanner:
         with timer("domain"):
             # Measured once per route: sampling the checkpoints and the heatmap both need it.
             lengths = [cumulative_mi(route.points) for route in provider_routes]
+            required = [required_rests(route.duration_s) for route in provider_routes]
             sampled = [
                 sample_checkpoints(
                     route.points,
@@ -231,12 +242,18 @@ class TripPlanner:
                     route.duration_s,
                     route.point_times,
                     cumulative=length,
+                    rests=taken if request.include_rests else None,
                 )
-                for route, length in zip(provider_routes, lengths)
+                for route, length, taken in zip(provider_routes, lengths, required)
             ]
             checkpoint_points = [(c.lat, c.lon) for checkpoints in sampled for c in checkpoints]
             cell_deg = _grid_step(checkpoint_points)
-            last_eta = max(checkpoints[-1].eta for checkpoints in sampled)
+            # With the rests, whether or not they are taken: the forecast is fetched once for the
+            # longest trip, so asking for the rests later finds it in the cache.
+            last_eta = max(
+                request.departure + timedelta(seconds=route.duration_s + total_rest_s(taken))
+                for route, taken in zip(provider_routes, required)
+            )
 
         # The checkpoint cells get the whole 48 hours: the heatmap asks for the same
         # cells later and finds them in the cache.
@@ -255,9 +272,16 @@ class TripPlanner:
         with timer("domain"):
             routes = [
                 _planned_route(
-                    route_id, provider_route, _assess(checkpoints, forecasts, cell_deg, request.load_lb), request
+                    route_id,
+                    provider_route,
+                    _assess(checkpoints, forecasts, cell_deg, request.load_lb),
+                    request,
+                    taken,
+                    length,
                 )
-                for route_id, provider_route, checkpoints in zip(ROUTE_IDS, provider_routes, sampled)
+                for route_id, provider_route, checkpoints, taken, length in zip(
+                    ROUTE_IDS, provider_routes, sampled, required, lengths
+                )
             ]
             recommendation = recommend([route.summary for route in routes])
 
@@ -346,17 +370,30 @@ def _assess(
 
 
 def _planned_route(
-    route_id: str, route: ProviderRoute, assessed: list[AssessedCheckpoint], request: TripRequest
+    route_id: str,
+    route: ProviderRoute,
+    assessed: list[AssessedCheckpoint],
+    request: TripRequest,
+    required: list[Rest],
+    cumulative: list[float],
 ) -> PlannedRoute:
+    """The route as planned: with the rests taken into its time only when the request asks for them."""
+    taken = required if request.include_rests else []
+    duration_s = route.duration_s + total_rest_s(taken)
     return PlannedRoute(
         id=route_id,
         forced=route.forced,
         distance_mi=route.distance_mi,
-        duration_s=route.duration_s,
-        arrival=request.departure + timedelta(seconds=route.duration_s),
+        duration_s=duration_s,
+        arrival=request.departure + timedelta(seconds=duration_s),
         geometry=simplify(route.points, GEOMETRY_TOLERANCE_DEG),
         checkpoints=assessed,
-        summary=summarize_route(route_id, assessed, route.duration_s),
+        summary=summarize_route(route_id, assessed, duration_s),
+        driving_s=route.duration_s,
+        required_rest_s=total_rest_s(required),
+        rests=place_rests(
+            route.points, request.departure, route.duration_s, taken, route.point_times, cumulative
+        ),
     )
 
 

@@ -8,7 +8,7 @@ from rest_framework.throttling import ScopedRateThrottle
 
 from trips.providers.base import PlaceNotFound, ProviderError, WeatherLimitReached
 
-from .fakes import FakeRouter, FakeWeather
+from .fakes import FakeRouter, FakeWeather, straight_route
 
 URL = "/api/trips/plan/"
 PREVIEW_URL = "/api/trips/preview/"
@@ -44,6 +44,31 @@ class PlanEndpointTests(SimpleTestCase):
         self.assertEqual(response.json()["error"]["code"], code)
         self.assertTrue(response.json()["error"]["message"])
 
+    def test_rests_are_off_unless_asked_for(self):
+        self.router = FakeRouter(routes=[straight_route(-97.0, 12 * 3600), straight_route(-98.0, 13 * 3600)])
+        data = self.post(valid_body()).json()
+
+        self.assertFalse(data["include_rests"])
+        route = data["routes"][0]
+        self.assertEqual((route["driving_s"], route["duration_s"]), (12 * 3600, 12 * 3600))
+        self.assertEqual(route["required_rest_s"], 30 * 60 + 10 * 3600)
+        self.assertEqual(route["rests"], [])
+
+    def test_asked_for_the_rests_are_in_the_times(self):
+        self.router = FakeRouter(routes=[straight_route(-97.0, 12 * 3600), straight_route(-98.0, 13 * 3600)])
+        data = self.post(valid_body(include_rests=True)).json()
+
+        self.assertTrue(data["include_rests"])
+        route = data["routes"][0]
+        self.assertEqual(route["driving_s"], 12 * 3600)
+        self.assertEqual(route["duration_s"], 12 * 3600 + 30 * 60 + 10 * 3600)
+        self.assertEqual([rest["kind"] for rest in route["rests"]], ["break", "off_duty"])
+        self.assertEqual(set(route["rests"][0]), {"kind", "mile", "lat", "lon", "start", "end"})
+        self.assertEqual(route["checkpoints"][-1]["eta"], route["arrival"])
+
+    def test_include_rests_must_be_a_boolean(self):
+        self.assertError(self.post(valid_body(include_rests="maybe")), 400, "invalid_request")
+
     def test_plan(self):
         response = self.post(valid_body())
 
@@ -52,7 +77,8 @@ class PlanEndpointTests(SimpleTestCase):
         self.assertEqual(
             set(data),
             {"origin", "destination", "departure", "load_lb", "gross_weight_lb", "overweight",
-             "max_legal_load_lb", "interval_mi", "risk_levels", "routes", "recommendation", "heatmap"},
+             "max_legal_load_lb", "interval_mi", "include_rests", "risk_levels", "routes", "recommendation",
+             "heatmap"},
         )
         self.assertEqual((data["gross_weight_lb"], data["overweight"]), (75_000, False))
         self.assertEqual([r["id"] for r in data["routes"]], ["A", "B", "C"])

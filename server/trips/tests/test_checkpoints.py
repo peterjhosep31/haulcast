@@ -1,8 +1,9 @@
 from datetime import UTC, datetime, timedelta
 from unittest import TestCase
 
-from trips.domain.checkpoints import sample_checkpoints
+from trips.domain.checkpoints import place_rests, sample_checkpoints
 from trips.domain.geo import cumulative_mi, haversine_mi, offset_midpoint, simplify
+from trips.domain.rests import RestKind, required_rests
 
 DEPARTURE = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
 
@@ -135,3 +136,51 @@ class SampleCheckpointsTests(TestCase):
             sample_checkpoints([north(0)], 10, DEPARTURE, duration_s=60)
         with self.assertRaises(ValueError):
             sample_checkpoints([north(0), north(5)], 0, DEPARTURE, duration_s=60)
+
+
+HOUR = 3600
+LONG_ROUTE = [north(0), north(300), north(600)]  # 600 miles in 12 h of driving: 50 mph
+
+
+class RestsOnTheRouteTests(TestCase):
+    def setUp(self):
+        self.rests = required_rests(12 * HOUR)  # a break at 8 h, 10 h off at 11 h
+
+    def checkpoints(self, **kwargs):
+        return sample_checkpoints(LONG_ROUTE, 100, DEPARTURE, duration_s=12 * HOUR, **kwargs)
+
+    def hours(self, checkpoints):
+        return [round((c.eta - DEPARTURE).total_seconds() / HOUR, 2) for c in checkpoints]
+
+    def test_without_rests_the_trip_is_driven_straight_through(self):
+        self.assertEqual(self.hours(self.checkpoints()), [0, 2, 4, 6, 8, 10, 12])
+
+    def test_checkpoints_after_a_rest_arrive_later(self):
+        # Mile 400 is at 8 h: it is reached before the break. Mile 500 (10 h) and the end (12 h)
+        # come after the 30-minute break; the end also after the 10 h rest at 11 h.
+        self.assertEqual(self.hours(self.checkpoints(rests=self.rests)), [0, 2, 4, 6, 8, 10.5, 22.5])
+
+    def test_rests_are_placed_where_the_truck_is_when_they_start(self):
+        stops = place_rests(LONG_ROUTE, DEPARTURE, 12 * HOUR, self.rests)
+
+        self.assertEqual([stop.kind for stop in stops], [RestKind.BREAK, RestKind.OFF_DUTY])
+        self.assertEqual([round(stop.distance_mi) for stop in stops], [400, 550])
+        self.assertAlmostEqual(stops[0].lat, north(400)[0], places=2)
+
+    def test_rests_start_and_end_on_the_clock_of_the_trip(self):
+        break_stop, rest_stop = place_rests(LONG_ROUTE, DEPARTURE, 12 * HOUR, self.rests)
+
+        self.assertEqual(break_stop.start, DEPARTURE + timedelta(hours=8))
+        self.assertEqual(break_stop.end, DEPARTURE + timedelta(hours=8.5))
+        self.assertEqual(rest_stop.start, DEPARTURE + timedelta(hours=11.5))  # after the break
+        self.assertEqual(rest_stop.end, DEPARTURE + timedelta(hours=21.5))
+
+    def test_a_rest_follows_the_speed_of_the_road(self):
+        # The first 300 miles take 8 h (slow), the last 300 take 4 h: the break at 8 h is at mile 300.
+        stops = place_rests(
+            LONG_ROUTE, DEPARTURE, 12 * HOUR, self.rests[:1], point_times=[(1, 8 * HOUR)]
+        )
+        self.assertAlmostEqual(stops[0].distance_mi, 300, delta=0.5)
+
+    def test_no_rests_no_stops(self):
+        self.assertEqual(place_rests(LONG_ROUTE, DEPARTURE, 12 * HOUR, []), [])

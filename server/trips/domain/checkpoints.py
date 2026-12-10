@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .geo import LatLon, cumulative_mi, point_at_distance
+from .rests import Rest, RestKind, elapsed_with_rests
 
 # A final sample closer than this to the destination is dropped,
 # so the destination is not listed twice.
@@ -20,6 +21,18 @@ class Checkpoint:
     eta: datetime
 
 
+@dataclass(frozen=True)
+class RestStop:
+    """Where and when the truck stops for a legal rest."""
+
+    kind: RestKind
+    distance_mi: float
+    lat: float
+    lon: float
+    start: datetime
+    end: datetime
+
+
 def sample_checkpoints(
     points: list[LatLon],
     interval_mi: float,
@@ -27,6 +40,7 @@ def sample_checkpoints(
     duration_s: float,
     point_times: list[tuple[int, float]] | None = None,
     cumulative: list[float] | None = None,
+    rests: list[Rest] | None = None,
 ) -> list[Checkpoint]:
     """Sample a route every `interval_mi` miles, including the origin and destination.
 
@@ -37,6 +51,9 @@ def sample_checkpoints(
 
     `cumulative` is `cumulative_mi(points)`, for a caller that samples the same
     route more than once and does not want to measure it every time.
+
+    `duration_s` is the time at the wheel. `rests` (see `required_rests`) are the
+    stops along the way: every checkpoint after one arrives that much later.
     """
     if len(points) < 2:
         raise ValueError("A route needs at least two points.")
@@ -66,10 +83,41 @@ def sample_checkpoints(
                 distance_mi=distance,
                 lat=lat,
                 lon=lon,
-                eta=departure + timedelta(seconds=elapsed_s),
+                eta=departure + timedelta(seconds=elapsed_with_rests(rests or [], elapsed_s)),
             )
         )
     return checkpoints
+
+
+def place_rests(
+    points: list[LatLon],
+    departure: datetime,
+    duration_s: float,
+    rests: list[Rest],
+    point_times: list[tuple[int, float]] | None = None,
+    cumulative: list[float] | None = None,
+) -> list[RestStop]:
+    """Where on the route each rest happens, and when it starts and ends."""
+    if cumulative is None:
+        cumulative = cumulative_mi(points)
+    profile = _time_profile(cumulative, duration_s, point_times or [])
+
+    stops = []
+    for rest in rests:
+        distance = _miles_at(profile, rest.driving_s)
+        lat, lon = point_at_distance(points, cumulative, distance)
+        start = departure + timedelta(seconds=elapsed_with_rests(rests, rest.driving_s))
+        stops.append(
+            RestStop(
+                kind=rest.kind,
+                distance_mi=distance,
+                lat=lat,
+                lon=lon,
+                start=start,
+                end=start + timedelta(seconds=rest.duration_s),
+            )
+        )
+    return stops
 
 
 def _time_profile(
@@ -102,3 +150,17 @@ def _interpolate(profile: list[tuple[float, float]], distance: float) -> float:
     if d1 <= d0:
         return s1
     return s0 + (s1 - s0) * (distance - d0) / (d1 - d0)
+
+
+def _miles_at(profile: list[tuple[float, float]], elapsed_s: float) -> float:
+    """The mile reached after `elapsed_s` seconds of driving: `_interpolate` the other way round."""
+    if elapsed_s <= 0:
+        return 0.0
+    if elapsed_s >= profile[-1][1]:
+        return profile[-1][0]
+    seconds = [s for _, s in profile]
+    i = bisect_right(seconds, elapsed_s)
+    (d0, s0), (d1, s1) = profile[i - 1], profile[i]
+    if s1 <= s0:
+        return d1
+    return d0 + (d1 - d0) * (elapsed_s - s0) / (s1 - s0)

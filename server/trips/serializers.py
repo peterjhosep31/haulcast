@@ -7,6 +7,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
+from .domain.checkpoints import RestStop
 from .domain.recommendation import AssessedCheckpoint, RouteSummary
 from .domain.risk import RiskLevel
 from .domain.truck import STANDARD_TRUCK
@@ -82,6 +83,7 @@ class TripRequestSerializer(serializers.Serializer):
     departure = AwareDateTimeField()
     load_lb = serializers.FloatField(min_value=1, max_value=MAX_LOAD_LB)
     interval_mi = serializers.ChoiceField(choices=INTERVALS_MI)
+    include_rests = serializers.BooleanField(required=False, default=False)
 
     def validate_departure(self, value: datetime) -> datetime:
         now = timezone.now()
@@ -101,6 +103,7 @@ class TripRequestSerializer(serializers.Serializer):
             interval_mi=data["interval_mi"],
             origin_point=data.get("origin_point"),
             destination_point=data.get("destination_point"),
+            include_rests=data["include_rests"],
         )
 
 
@@ -181,6 +184,7 @@ def plan_to_dict(plan: TripPlan) -> dict[str, Any]:
         "overweight": STANDARD_TRUCK.is_overweight(request.load_lb),
         "max_legal_load_lb": STANDARD_TRUCK.max_legal_load_lb,
         "interval_mi": request.interval_mi,
+        "include_rests": request.include_rests,
         "risk_levels": [
             {"value": int(level), "key": _level_key(level), "label": level.label} for level in RiskLevel
         ],
@@ -212,11 +216,25 @@ def _route(route: PlannedRoute) -> dict[str, Any]:
         "forced": route.forced,
         "distance_mi": round(route.distance_mi, 1),
         "duration_s": round(route.duration_s),
+        "driving_s": round(route.driving_s),
+        "required_rest_s": round(route.required_rest_s),
+        "rests": [_rest(rest) for rest in route.rests],
         "arrival": _iso(route.arrival),
         # GeoJSON order: [lon, lat].
         "geometry": [[round(lon, 5), round(lat, 5)] for lat, lon in route.geometry],
         "summary": _summary(route.summary),
         "checkpoints": [_checkpoint(c) for c in route.checkpoints],
+    }
+
+
+def _rest(rest: RestStop) -> dict[str, Any]:
+    return {
+        "kind": rest.kind.value,
+        "mile": round(rest.distance_mi, 1),
+        "lat": round(rest.lat, 5),
+        "lon": round(rest.lon, 5),
+        "start": _iso(rest.start),
+        "end": _iso(rest.end),
     }
 
 
