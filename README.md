@@ -31,9 +31,9 @@ haulcast/
     └── trips/
         ├── domain/          # pure logic: risk, checkpoints, recommendation
         ├── providers/       # routing, geocoding and weather API clients
-        ├── services.py      # runs a trip request end to end
-        ├── serializers.py
-        ├── views.py
+        ├── services.py      # TripPlanner: runs a trip request end to end
+        ├── serializers.py   # request validation and response shapes
+        ├── views.py         # one class per endpoint, one error handler
         └── tests/
 ```
 
@@ -71,10 +71,12 @@ The first time the map is opened the base map tiles take a few seconds to load; 
 
 | Variable | Default | Description |
 |---|---|---|
-| `DJANGO_SECRET_KEY` | dev-only key | Required in production |
-| `DJANGO_DEBUG` | `true` | Set to `false` in production |
+| `DJANGO_DEBUG` | `false` | Set `true` for local development only. With it unset the server runs as production |
+| `DJANGO_SECRET_KEY` | empty | **Required unless `DJANGO_DEBUG=true`**: the server refuses to start without it |
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:5180` | Comma-separated client origins |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5180` | Comma-separated client origins; only these may read the API from a browser |
+| `TRUSTED_PROXY_COUNT` | `0` | How many proxies sit in front of the server (Render: `1`). Needed for the rate limit to see the real client address; see Security |
+| `SECURE_SSL_REDIRECT` | `true` (off in debug) | Redirect HTTP to HTTPS; the proxy's `X-Forwarded-Proto` is trusted |
 | `TOMTOM_API_KEY` | empty | **Required.** TomTom key for geocoding and truck routing ([free account](https://developer.tomtom.com)) |
 | `TOMTOM_BASE_URL` | `https://api.tomtom.com` | |
 | `OPEN_METEO_BASE_URL` | `https://api.open-meteo.com/v1` | Open-Meteo needs no key |
@@ -88,6 +90,26 @@ The first time the map is opened the base map tiles take a few seconds to load; 
 | Variable | Default | Description |
 |---|---|---|
 | `VITE_API_URL` | empty | Leave empty in development (Vite forwards `/api` to `http://127.0.0.1:8020`); set to the API origin in production |
+
+## Security
+
+The API is public and keeps no accounts or data, so what it protects is its providers' quota
+(TomTom and Open-Meteo), the TomTom key, and the people using the client.
+
+| Concern | What is done |
+|---|---|
+| **Rate limiting** | Each endpoint has its own limit per client IP (see the `*_RATE_LIMIT` variables); over it, the answer is `429` with `Retry-After`. The client address is the one the host's proxy saw: with `TRUSTED_PROXY_COUNT=0` the `X-Forwarded-For` header is ignored, so writing a new address in it on every request buys nothing. Counters live in each process's memory: with several server processes the limit is per process. |
+| **Input** | Every field is validated before use: length, type, range, a time zone on dates, finite numbers only. Points must be in North America, so a request cannot spend quota on the other side of the world. A body over 32 KB is refused unread. |
+| **Injection** | No database and no SQL. User text goes to the providers as one encoded URL segment (tested with `../`, `?key=` and line breaks); it is never put in a command, a file path or HTML. The client renders text through React and never sets `innerHTML`. |
+| **CORS** | Only the origins in `CORS_ALLOWED_ORIGINS`; only `GET`, `POST` and the `content-type` header; no credentials; only under `/api/`. |
+| **Headers** | The API answers `Content-Security-Policy: default-src 'none'`, `X-Frame-Options: DENY`, `nosniff` and `Referrer-Policy: no-referrer`. The client is served with a CSP, HSTS, `Permissions-Policy` and the same framing and sniffing protections (`client/vercel.json`; `vite preview` uses the same file). |
+| **HTTPS** | In production the server redirects to HTTPS, trusts only the proxy's protocol header and sends HSTS. |
+| **Secrets** | The TomTom key lives in the environment, never in the repository (`.env` is ignored) and never in an error message or a log: provider errors never include the URL, and the HTTP client's request logging is switched off because TomTom takes the key as a query parameter. |
+| **Safe defaults** | With nothing configured the server runs as production: debug off, and it will not start without `DJANGO_SECRET_KEY`. |
+| **Dependencies** | `npm audit` reports no known vulnerabilities; Python packages are pinned in `requirements.txt`. |
+
+`CSRF` protection is not enabled on purpose: the API has no cookies, sessions or authentication,
+so there is no logged-in browser for a forged request to use.
 
 ## Tests
 

@@ -9,6 +9,7 @@ import { TimeSlider } from '../components/TimeSlider'
 import { useForecastClock } from '../hooks/useForecastClock'
 import type { useHeatmap } from '../hooks/useHeatmap'
 import { hourTimeMs } from '../lib/forecast'
+import { routeById } from '../lib/routes'
 import { checkpointNear } from '../lib/sector'
 import { truckAt } from '../lib/truckPosition'
 import type { CheckpointRef, TripPlan, TripPreview } from '../types/trip'
@@ -74,21 +75,28 @@ function firstLabelLayer(map: { getStyle(): { layers?: { id: string; type: strin
   return map.getStyle().layers?.find((layer) => layer.type === 'symbol')?.id
 }
 
+type MapFeature = NonNullable<MapLayerMouseEvent['features']>[number]
+
+/** What a feature of the map stands for: one checkpoint, or the line of one route. */
+function featureTarget(feature: MapFeature): { checkpoint: CheckpointRef } | { routeId: string } | null {
+  if (CHECKPOINT_LAYERS.includes(feature.layer.id)) {
+    const { routeId, index } = feature.properties as { routeId: string; index: number }
+    return { checkpoint: { routeId, index } }
+  }
+  if (feature.layer.id === HIT_LAYER) return { routeId: (feature.properties as { id: string }).id }
+  return null
+}
+
 /** The checkpoint whose sector the pointer is over: the dot itself, or the stretch of a route's line. */
 function sectorUnder(plan: TripPlan | null, event: MapLayerMouseEvent): CheckpointRef | null {
   const feature = event.features?.[0]
-  if (!plan || !feature || isOverlayClick(event)) return null
+  const target = feature && !isOverlayClick(event) ? featureTarget(feature) : null
+  if (!plan || !target) return null
+  if ('checkpoint' in target) return target.checkpoint
 
-  if (CHECKPOINT_LAYERS.includes(feature.layer.id)) {
-    const { routeId, index } = feature.properties as { routeId: string; index: number }
-    return { routeId, index }
-  }
-  if (feature.layer.id === HIT_LAYER) {
-    const route = plan.routes.find((candidate) => candidate.id === (feature.properties as { id: string }).id)
-    const checkpoint = route && checkpointNear(route, [event.lngLat.lng, event.lngLat.lat])
-    return route && checkpoint ? { routeId: route.id, index: checkpoint.index } : null
-  }
-  return null
+  const route = routeById(plan, target.routeId)
+  const checkpoint = route && checkpointNear(route, [event.lngLat.lng, event.lngLat.lat])
+  return route && checkpoint ? { routeId: route.id, index: checkpoint.index } : null
 }
 
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -115,48 +123,40 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
   const heatLatitude = useMemo(() => heatmapLatitude(heatPoints ?? []), [heatPoints])
   // The slider and the truck work from the moment the plan arrives; the colours fill in as chunks load.
   const hasHeatmap = !!plan && plan.heatmap.hours > 0 && (heatPoints?.length ?? 0) > 0
-  const selectedRoute = plan?.routes.find((route) => route.id === selectedId)
+  const selectedRoute = routeById(plan, selectedId)
   const timeMs = plan ? hourTimeMs(plan, clock.hour) : 0
   const truck = useMemo(() => (selectedRoute ? truckAt(selectedRoute, timeMs) : null), [selectedRoute, timeMs])
   const lines = useMemo(() => (selectedId ? routeLayers(selectedId) : []), [selectedId])
   const dots = useMemo(() => (selectedId ? checkpointLayers(selectedId, open) : []), [selectedId, open])
   const previewLines = useMemo(() => previewLayers(), [])
 
-  // Frame the whole trip when a new plan arrives. Choosing a route does not move the view.
+  // Frame the whole trip when a new plan arrives (choosing a route does not move the view),
+  // and the first route as soon as it arrives.
   useEffect(() => {
-    if (!ready || !routes) return
-    const bounds = routesBounds(routes)
-    if (!bounds) return
+    const bounds = routes ? routesBounds(routes) : preview ? linesBounds([preview.route.geometry]) : null
+    if (!ready || !bounds) return
     mapRef.current?.fitBounds(bounds, { padding: 56, duration: reduceMotion() ? 0 : 900, maxZoom: 11 })
-  }, [ready, routes])
-
-  // The first route is framed as soon as it arrives.
-  useEffect(() => {
-    if (!ready || !preview) return
-    const bounds = linesBounds([preview.route.geometry])
-    if (!bounds) return
-    mapRef.current?.fitBounds(bounds, { padding: 56, duration: reduceMotion() ? 0 : 900, maxZoom: 11 })
-  }, [ready, preview])
+  }, [ready, routes, preview])
 
   const handleClick = useCallback(
     (event: MapLayerMouseEvent) => {
       if (isOverlayClick(event)) return
       const feature = event.features?.[0]
-      if (!feature) return onOpenCheckpoint(null)
+      const target = feature && featureTarget(feature)
+      if (!target) return onOpenCheckpoint(null)
 
-      if (CHECKPOINT_LAYERS.includes(feature.layer.id)) {
-        const { routeId, index } = feature.properties as { routeId: string; index: number }
-        onSelectRoute(routeId)
-        onOpenCheckpoint({ routeId, index })
-      } else if (feature.layer.id === HIT_LAYER) {
-        onSelectRoute((feature.properties as { id: string }).id)
+      if ('checkpoint' in target) {
+        onSelectRoute(target.checkpoint.routeId)
+        onOpenCheckpoint(target.checkpoint)
+      } else {
+        onSelectRoute(target.routeId)
         onOpenCheckpoint(null)
       }
     },
     [onOpenCheckpoint, onSelectRoute],
   )
 
-  const openRoute = open ? plan?.routes.find((route) => route.id === open.routeId) : undefined
+  const openRoute = routeById(plan, open?.routeId)
   const openPosition = open && openRoute ? openRoute.checkpoints.findIndex((c) => c.index === open.index) : -1
   const openCheckpoint = openRoute && openPosition >= 0 ? openRoute.checkpoints[openPosition] : undefined
 
@@ -190,7 +190,7 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
     [plan],
   )
 
-  const hoverRoute = hover ? plan?.routes.find((route) => route.id === hover.routeId) : undefined
+  const hoverRoute = routeById(plan, hover?.routeId)
   const hoverCheckpoint = hoverRoute?.checkpoints.find((checkpoint) => checkpoint.index === hover?.index)
   // The open popup already shows its own checkpoint.
   const showHover =

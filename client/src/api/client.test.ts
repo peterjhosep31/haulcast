@@ -1,5 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiPost, toApiError } from './client'
+import { ApiError, apiPost, asApiError, toApiError } from './client'
+
+describe('asApiError', () => {
+  it('keeps an ApiError as it is', () => {
+    const error = new ApiError('rate_limited', 'Too many requests.', 429)
+    expect(asApiError(error)).toBe(error)
+  })
+
+  it('gives anything else a plain message, never its own text', () => {
+    for (const thrown of [new TypeError('x is undefined at secret/path.ts:1'), 'boom', null, { key: 'abc' }]) {
+      const error = asApiError(thrown)
+      expect([error.code, error.message]).toEqual(['unexpected', 'Something unexpected happened. Please try again.'])
+    }
+  })
+})
 
 describe('toApiError', () => {
   it('keeps the code, message and field the server sent', () => {

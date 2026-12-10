@@ -1,11 +1,19 @@
+"""The HTTP layer: validates a request, hands it to the planner and shapes the answer.
+
+Each endpoint is a class so what they share is written once: the per-endpoint rate
+limit, the providers, and one error shape. Errors are raised, not returned; the
+exception handler at the bottom turns them into `{"error": {"code", "message", ...}}`.
+"""
+
 import logging
 
 from django.utils import timezone
 from rest_framework import exceptions
-from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
+from rest_framework.serializers import Serializer
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
 
 from .providers.base import ProviderError
 from .serializers import (
@@ -16,119 +24,102 @@ from .serializers import (
     preview_to_dict,
     server_timing,
 )
-from .services import TripError, default_providers, plan_heatmap, plan_trip, preview_trip
+from .services import TripError, TripPlanner, default_providers
 
 logger = logging.getLogger(__name__)
 
 WEATHER_LIMIT = "weather_limit"
-
-
-class PlanRateThrottle(AnonRateThrottle):
-    scope = "plan"
-
-
-class PreviewRateThrottle(AnonRateThrottle):
-    scope = "preview"
-
-
-class HeatmapRateThrottle(AnonRateThrottle):
-    scope = "heatmap"
-
-
-class SuggestRateThrottle(AnonRateThrottle):
-    scope = "suggest"
-
-
-@api_view(["GET"])
-def health(request: Request) -> Response:
-    return Response({"status": "ok"})
-
-
 MAX_SUGGEST_QUERY = 100
 
 
-@api_view(["GET"])
-@throttle_classes([SuggestRateThrottle])
-def suggest(request: Request) -> Response:
+class ApiView(APIView):
+    """What every endpoint has: its own rate limit per client, set by `throttle_scope`."""
+
+    throttle_classes = [ScopedRateThrottle]
+
+
+class Health(ApiView):
+    throttle_classes = []  # polled by the uptime check
+
+    def get(self, request: Request) -> Response:
+        return Response({"status": "ok"})
+
+
+class Suggest(ApiView):
     """Cities that match what the user has typed so far, for the origin and destination fields."""
-    query = " ".join(request.query_params.get("q", "").split())[:MAX_SUGGEST_QUERY]
 
-    providers = _providers()
-    if isinstance(providers, Response):
-        return providers
-    router, _ = providers
+    throttle_scope = "suggest"
 
-    try:
-        places = router.suggest(query)
-    except ProviderError as error:
-        return _error("suggest_unavailable", error.message, 502)
-
-    return Response({"suggestions": [{"label": p.name, "lat": p.lat, "lon": p.lon} for p in places]})
+    def get(self, request: Request) -> Response:
+        query = " ".join(request.query_params.get("q", "").split())[:MAX_SUGGEST_QUERY]
+        router, _ = _providers()
+        try:
+            places = router.suggest(query)
+        except ProviderError as error:
+            raise TripError("suggest_unavailable", error.message, 502) from None
+        return Response({"suggestions": [{"label": p.name, "lat": p.lat, "lon": p.lon} for p in places]})
 
 
-@api_view(["POST"])
-@throttle_classes([PreviewRateThrottle])
-def preview(request: Request) -> Response:
-    """The provider's best route, quickly: the map shows it while `plan` is still working."""
-    serializer = TripRequestSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
+class TripEndpoint(ApiView):
+    """A POST that validates its body, runs the planner and answers with timings.
 
-    providers = _providers()
-    if isinstance(providers, Response):
-        return providers
-    router, _ = providers
+    A subclass names its serializer and says what to run and how to show the result.
+    """
 
-    try:
-        trip_preview = preview_trip(serializer.to_trip_request(), router)
-    except TripError as error:
-        return _error(error.code, error.message, error.status, field=error.field)
+    serializer_class: type[Serializer]
 
-    response = Response(preview_to_dict(trip_preview))
-    response["Server-Timing"] = server_timing(trip_preview.timings_ms)
-    return response
+    def post(self, request: Request) -> Response:
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        router, weather = _providers()
+        result = self.run(TripPlanner(router, weather), serializer)
 
+        response = Response(self.present(result))
+        response["Server-Timing"] = server_timing(result.timings_ms)
+        return response
 
-@api_view(["POST"])
-@throttle_classes([PlanRateThrottle])
-def plan(request: Request) -> Response:
-    serializer = TripRequestSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
+    def run(self, planner: TripPlanner, serializer: Serializer):
+        raise NotImplementedError
 
-    providers = _providers()
-    if isinstance(providers, Response):
-        return providers
-    router, weather = providers
-
-    try:
-        trip_plan = plan_trip(serializer.to_trip_request(), router, weather, now=timezone.now())
-    except TripError as error:
-        return _error(error.code, error.message, error.status, field=error.field)
-
-    response = Response(plan_to_dict(trip_plan))
-    response["Server-Timing"] = server_timing(trip_plan.timings_ms)
-    return response
+    def present(self, result) -> dict:
+        raise NotImplementedError
 
 
-@api_view(["POST"])
-@throttle_classes([HeatmapRateThrottle])
-def heatmap(request: Request) -> Response:
+class Preview(TripEndpoint):
+    """The provider's best route, quickly: the map shows it while `Plan` is still working."""
+
+    throttle_scope = "preview"
+    serializer_class = TripRequestSerializer
+
+    def run(self, planner, serializer):
+        return planner.preview(serializer.to_trip_request())
+
+    def present(self, result):
+        return preview_to_dict(result)
+
+
+class Plan(TripEndpoint):
+    throttle_scope = "plan"
+    serializer_class = TripRequestSerializer
+
+    def run(self, planner, serializer):
+        return planner.plan(serializer.to_trip_request(), now=timezone.now())
+
+    def present(self, result):
+        return plan_to_dict(result)
+
+
+class Heatmap(TripEndpoint):
     """The 0-48 h risk of a chunk of the heatmap points a plan listed."""
-    serializer = HeatmapRequestSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
 
-    providers = _providers()
-    if isinstance(providers, Response):
-        return providers
-    _, weather = providers
+    throttle_scope = "heatmap"
+    serializer_class = HeatmapRequestSerializer
 
-    try:
-        chunk = plan_heatmap(serializer.to_heatmap_request(), weather)
-    except TripError as error:
-        return _error(error.code, error.message, error.status, field=error.field)
+    def run(self, planner, serializer):
+        return planner.heatmap(serializer.to_heatmap_request())
 
-    response = Response(heatmap_to_dict(chunk))
-    response["Server-Timing"] = server_timing(chunk.timings_ms)
-    return response
+    def present(self, result):
+        return heatmap_to_dict(result)
 
 
 def _providers():
@@ -136,11 +127,13 @@ def _providers():
         return default_providers()
     except ProviderError as error:
         logger.error("Providers are not configured: %s", error.message)
-        return _error("provider_unavailable", "The routing service is not configured.", 502)
+        raise TripError("provider_unavailable", "The routing service is not configured.", 502) from None
 
 
 def api_exception_handler(exc: Exception, context) -> Response | None:
     """Every API error has the same shape: {"error": {"code", "message", ...}}."""
+    if isinstance(exc, TripError):
+        return _error(exc.code, exc.message, exc.status, field=exc.field)
     if isinstance(exc, exceptions.ValidationError):
         detail = exc.detail if isinstance(exc.detail, dict) else {"non_field_errors": exc.detail}
         fields = {

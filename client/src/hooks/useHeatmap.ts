@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError } from '../api/client'
+import { type ApiError, asApiError } from '../api/client'
 import { HEATMAP_CHUNK_SIZE, loadHeatmapChunk } from '../api/trips'
 import { loadHeatmap } from '../lib/heatmapLoader'
 import type { HeatmapCell, TripPlan } from '../types/trip'
@@ -62,9 +62,7 @@ export function useHeatmap(plan: TripPlan | null) {
       .then(() => update(() => ({ status: 'done' })))
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
-        const apiError =
-          error instanceof ApiError ? error : new ApiError('unexpected', 'Something unexpected happened.')
-        update(() => ({ status: 'error', error: apiError }))
+        update(() => ({ status: 'error', error: asApiError(error) }))
       })
 
     return () => controller.abort()

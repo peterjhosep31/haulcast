@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError } from '../api/client'
+import { ApiError, asApiError } from '../api/client'
 import { planTrip, previewTrip } from '../api/trips'
 import type { TripPlan, TripPreview, TripRequest } from '../types/trip'
 
@@ -54,10 +54,7 @@ export function useTripPlan(server: Server) {
         if (!signal.aborted) setState({ status: 'success', plan, preview: null, error: null })
       } catch (error) {
         if (signal.aborted) return
-        const apiError =
-          error instanceof ApiError
-            ? error
-            : new ApiError('unexpected', 'Something unexpected happened. Please try again.')
+        const apiError = asApiError(error)
         if (apiError.code === 'network' || apiError.code === 'timeout') forget()
         setState((previous) => ({ ...previous, status: 'error', preview: null, error: apiError }))
       }

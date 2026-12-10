@@ -2,9 +2,14 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Protocol
 
 from trips.domain.geo import LatLon
 from trips.domain.risk import Weather
+
+
+# The weather grid's finest cell, in degrees (about 7 miles).
+CELL_DEG = 0.1
 
 
 class ProviderError(Exception):
@@ -83,3 +88,23 @@ class HourlyForecast:
         if wind is None or rain is None or snow is None:
             return None
         return Weather(wind_mph=wind, rain_in_hr=rain, snow_in_hr=snow)
+
+
+class Router(Protocol):
+    def geocode(self, query: str) -> Place: ...
+
+    def suggest(self, query: str) -> list[Place]: ...
+
+    def main_route(
+        self, origin: Place, destination: Place, departure: datetime, load_lb: float
+    ) -> ProviderRoute: ...
+
+    def routes(
+        self, origin: Place, destination: Place, departure: datetime, load_lb: float, count: int = 3
+    ) -> list[ProviderRoute]: ...
+
+
+class WeatherSource(Protocol):
+    def hourly(
+        self, cells: list[LatLon], start: datetime, end: datetime, cell_deg: float = CELL_DEG
+    ) -> dict[LatLon, HourlyForecast]: ...

@@ -19,11 +19,10 @@ from django.core.cache import caches
 
 from trips.domain.geo import LatLon
 
-from .base import HourlyForecast, ProviderError, WeatherLimitReached
+from .base import CELL_DEG, HourlyForecast, ProviderError, WeatherLimitReached
 from .http import RETRY_SERVER_ERRORS_ONLY, get_json
 
 PROVIDER = "Open-Meteo"
-CELL_DEG = 0.1
 BATCH_SIZE = 100
 CACHE_TTL_S = 60 * 60
 # Forecasts are fetched this many hours past the end that was asked for, so a

@@ -4,9 +4,9 @@ from unittest import mock
 from django.core.cache import cache
 from django.test import SimpleTestCase
 from django.utils import timezone
+from rest_framework.throttling import ScopedRateThrottle
 
 from trips.providers.base import PlaceNotFound, ProviderError, WeatherLimitReached
-from trips.views import HeatmapRateThrottle, PlanRateThrottle, PreviewRateThrottle, SuggestRateThrottle
 
 from .fakes import FakeRouter, FakeWeather
 
@@ -132,7 +132,7 @@ class PlanEndpointTests(SimpleTestCase):
         self.assertError(self.client.get(URL), 405, "method_not_allowed")
 
     def test_rate_limit(self):
-        with mock.patch.object(PlanRateThrottle, "THROTTLE_RATES", {"plan": "2/min"}):
+        with mock.patch.object(ScopedRateThrottle, "THROTTLE_RATES", {"plan": "2/min"}):
             self.post(valid_body())
             self.post(valid_body())
             response = self.post(valid_body())
@@ -176,7 +176,7 @@ class PreviewEndpointTests(SimpleTestCase):
         self.assertEqual(response.json()["error"]["field"], "origin")
 
     def test_has_its_own_rate_limit(self):
-        with mock.patch.object(PreviewRateThrottle, "THROTTLE_RATES", {"preview": "1/min"}):
+        with mock.patch.object(ScopedRateThrottle, "THROTTLE_RATES", {"preview": "1/min"}):
             self.post(valid_body())
             response = self.post(valid_body())
         self.assertEqual(response.status_code, 429)
@@ -252,7 +252,7 @@ class HeatmapEndpointTests(SimpleTestCase):
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (502, "provider_unavailable"))
 
     def test_has_its_own_rate_limit(self):
-        with mock.patch.object(HeatmapRateThrottle, "THROTTLE_RATES", {"heatmap": "2/min"}):
+        with mock.patch.object(ScopedRateThrottle, "THROTTLE_RATES", {"heatmap": "2/min"}):
             self.post(heatmap_body())
             self.post(heatmap_body())
             response = self.post(heatmap_body())
@@ -298,7 +298,7 @@ class SuggestEndpointTests(SimpleTestCase):
         self.assertEqual(response.json()["error"], {"code": "suggest_unavailable", "message": "TomTom is not answering."})
 
     def test_has_its_own_rate_limit(self):
-        with mock.patch.object(SuggestRateThrottle, "THROTTLE_RATES", {"suggest": "2/min"}):
+        with mock.patch.object(ScopedRateThrottle, "THROTTLE_RATES", {"suggest": "2/min"}):
             for _ in range(2):
                 self.client.get(SUGGEST_URL, {"q": "dal"})
             response = self.client.get(SUGGEST_URL, {"q": "dal"})

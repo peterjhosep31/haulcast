@@ -26,6 +26,9 @@ from .services import (
 # the response (`overweight`), not rejected.
 MAX_LOAD_LB = STANDARD_TRUCK.legal_gross_limit_lb
 INTERVALS_MI = (10, 25, 50)
+# North America, from Puerto Rico and Hawaii to the Arctic coast (the geocoder is limited to the US and Canada).
+MIN_LAT, MAX_LAT = 14.0, 75.0
+MIN_LON, MAX_LON = -180.0, -50.0
 DEPARTURE_GRACE = timedelta(minutes=5)
 MAX_DEPARTURE_AHEAD = timedelta(days=7)
 # A heatmap chunk belongs to a plan made moments ago: its start is the current hour.
@@ -51,16 +54,23 @@ class AwareDateTimeField(serializers.DateTimeField):
 
 
 class PointField(serializers.ListField):
-    """A [latitude, longitude] pair."""
+    """A [latitude, longitude] pair in North America, where the routing provider covers.
+
+    A point elsewhere could only spend the providers' quota on an answer that
+    cannot be used, so it is refused here.
+    """
 
     def __init__(self, **kwargs):
         super().__init__(child=serializers.FloatField(), min_length=2, max_length=2, **kwargs)
 
     def to_internal_value(self, data):
-        lat, lon = super().to_internal_value(data)
-        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-            raise serializers.ValidationError("Latitude must be within ±90 and longitude within ±180.")
-        return (lat, lon)
+        values = super().to_internal_value(data)
+        # The length is also a field rule, but that runs after this: check it before unpacking.
+        if len(values) == 2:
+            lat, lon = values
+            if MIN_LAT <= lat <= MAX_LAT and MIN_LON <= lon <= MAX_LON:
+                return (lat, lon)
+        raise serializers.ValidationError("The point must be in North America as [latitude, longitude].")
 
 
 class TripRequestSerializer(serializers.Serializer):
@@ -96,21 +106,9 @@ class TripRequestSerializer(serializers.Serializer):
 class HeatmapRequestSerializer(serializers.Serializer):
     """A few of the points a plan listed, to get their 0-48 h risk."""
 
-    cells = serializers.ListField(
-        child=serializers.ListField(
-            child=serializers.FloatField(), min_length=2, max_length=2
-        ),
-        min_length=1,
-        max_length=MAX_HEATMAP_CHUNK,
-    )
+    cells = serializers.ListField(child=PointField(), min_length=1, max_length=MAX_HEATMAP_CHUNK)
     start = AwareDateTimeField()
     load_lb = serializers.FloatField(min_value=1, max_value=MAX_LOAD_LB)
-
-    def validate_cells(self, value: list[list[float]]) -> list[list[float]]:
-        for lat, lon in value:
-            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-                raise serializers.ValidationError("Each cell must be a [latitude, longitude] pair.")
-        return value
 
     def validate_start(self, value: datetime) -> datetime:
         age = timezone.now() - value
@@ -121,7 +119,7 @@ class HeatmapRequestSerializer(serializers.Serializer):
     def to_heatmap_request(self) -> HeatmapRequest:
         data = self.validated_data
         return HeatmapRequest(
-            cells=[(lat, lon) for lat, lon in data["cells"]],
+            cells=data["cells"],
             start=data["start"].astimezone(UTC),
             load_lb=data["load_lb"],
         )

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { makeRoute } from '../test-utils'
-import { compareToBest } from './routes'
+import { makePlan, makeRoute } from '../test-utils'
+import { compareToBest, routeById } from './routes'
 
 describe('compareToBest', () => {
   const best = makeRoute('A', { duration_s: 36_000, miles: { low: 100 } })
@@ -30,5 +30,22 @@ describe('compareToBest', () => {
   it('flags a route that crosses No Travel conditions', () => {
     const blocked = makeRoute('B', { miles: { low: 80, no_travel: 20 } })
     expect(compareToBest(blocked, best)).toContain('rosses No Travel conditions')
+  })
+})
+
+describe('routeById', () => {
+  const plan = makePlan({ routes: [makeRoute('A'), makeRoute('B')] })
+
+  it('finds a route of the plan', () => {
+    expect(routeById(plan, 'B')?.id).toBe('B')
+  })
+
+  it('finds nothing without a plan, an id, or a matching route', () => {
+    expect([routeById(null, 'A'), routeById(plan, null), routeById(plan, undefined), routeById(plan, 'Z')]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ])
   })
 })

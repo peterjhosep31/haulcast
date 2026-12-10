@@ -77,6 +77,13 @@ async function request<T>(path: string, init: RequestInit, { signal, timeoutMs }
   }
 }
 
+/** Any failure as an ApiError: the ones the client did not expect get a plain message. */
+export function asApiError(error: unknown): ApiError {
+  return error instanceof ApiError
+    ? error
+    : new ApiError('unexpected', 'Something unexpected happened. Please try again.')
+}
+
 export function toApiError(status: number, body: ErrorBody | null, retryAfter?: string | null): ApiError {
   const error = body?.error
   const seconds = retryAfter === null || retryAfter === undefined ? NaN : Number(retryAfter)

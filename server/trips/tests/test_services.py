@@ -3,15 +3,12 @@ from unittest import TestCase
 
 from trips.domain.risk import RiskLevel, Weather
 from trips.providers.base import PlaceNotFound, ProviderError, WeatherLimitReached
-from trips.providers.openmeteo import cell_of
 from trips.services import (
     HEATMAP_HOURS,
     HeatmapRequest,
     TripError,
     TripRequest,
-    plan_heatmap,
-    plan_trip,
-    preview_trip,
+    TripPlanner,
 )
 
 from .fakes import DESTINATION, ORIGIN, FakeRouter, FakeWeather, calm, straight_route
@@ -35,7 +32,7 @@ def storm_on_route_a(cell, when):
 
 class PlanTripTests(TestCase):
     def plan(self, router=None, weather=None, request=REQUEST):
-        return plan_trip(request, router or FakeRouter(), weather or FakeWeather(), now=NOW)
+        return TripPlanner(router or FakeRouter(), weather or FakeWeather()).plan(request, now=NOW)
 
     def test_three_routes_with_ids(self):
         plan = self.plan()
@@ -178,7 +175,7 @@ class PlanTripTests(TestCase):
 
 class PreviewTripTests(TestCase):
     def test_the_first_route_is_route_a(self):
-        preview = preview_trip(REQUEST, FakeRouter())
+        preview = TripPlanner(FakeRouter(), FakeWeather()).preview(REQUEST)
 
         self.assertEqual(preview.route.id, "A")
         self.assertEqual(preview.route.distance_mi, 100)
@@ -188,8 +185,8 @@ class PreviewTripTests(TestCase):
         self.assertEqual(set(preview.timings_ms), {"geocode", "routes"})
 
     def test_matches_route_a_of_the_plan(self):
-        preview = preview_trip(REQUEST, FakeRouter())
-        route_a = plan_trip(REQUEST, FakeRouter(), FakeWeather(), now=NOW).routes[0]
+        preview = TripPlanner(FakeRouter(), FakeWeather()).preview(REQUEST)
+        route_a = TripPlanner(FakeRouter(), FakeWeather()).plan(REQUEST, now=NOW).routes[0]
         self.assertEqual(
             (preview.route.distance_mi, preview.route.duration_s, preview.route.geometry),
             (route_a.distance_mi, route_a.duration_s, route_a.geometry),
@@ -203,7 +200,7 @@ class PreviewTripTests(TestCase):
         ]
         for router, code in cases:
             with self.subTest(code=code), self.assertRaises(TripError) as ctx:
-                preview_trip(REQUEST, router)
+                TripPlanner(router, FakeWeather()).preview(REQUEST)
             self.assertEqual(ctx.exception.code, code)
 
 
@@ -211,7 +208,7 @@ class PlanHeatmapTests(TestCase):
     START = datetime(2026, 12, 10, 8, 0, tzinfo=UTC)
 
     def chunk(self, cells, weather=None, load_lb=20_000):
-        return plan_heatmap(HeatmapRequest(cells, self.START, load_lb), weather or FakeWeather(storm_on_route_a))
+        return TripPlanner(FakeRouter(), weather or FakeWeather(storm_on_route_a)).heatmap(HeatmapRequest(cells, self.START, load_lb))
 
     def test_risk_for_every_hour(self):
         chunk = self.chunk([(30.5, -97.0), (30.5, -98.0)])
@@ -224,7 +221,7 @@ class PlanHeatmapTests(TestCase):
         self.assertTrue(all(v < 0.25 for v in quiet.index))
 
     def test_same_values_as_the_plan_used_to_give(self):
-        plan = plan_trip(REQUEST, FakeRouter(), FakeWeather(storm_on_route_a), now=NOW)
+        plan = TripPlanner(FakeRouter(), FakeWeather(storm_on_route_a)).plan(REQUEST, now=NOW)
         chunk = self.chunk(plan.heatmap_points[:30])
         self.assertEqual(len(chunk.cells), len(plan.heatmap_points[:30]))
         self.assertTrue(all(len(c.index) == HEATMAP_HOURS for c in chunk.cells))
@@ -242,7 +239,7 @@ class PlanHeatmapTests(TestCase):
 
     def test_the_start_is_rounded_to_the_hour(self):
         request = HeatmapRequest([(30.5, -97.0)], self.START + timedelta(minutes=25), 20_000)
-        self.assertEqual(plan_heatmap(request, FakeWeather()).start, self.START)
+        self.assertEqual(TripPlanner(FakeRouter(), FakeWeather()).heatmap(request).start, self.START)
 
     def test_missing_forecast_is_none(self):
         chunk = self.chunk([(30.5, -97.0)], FakeWeather(lambda cell, when: None))
@@ -275,5 +272,5 @@ class WeatherLimitInPlanTests(TestCase):
     def test_plan_reports_the_weather_limit(self):
         weather = FakeWeather(error=WeatherLimitReached("The weather service has reached its request limit.", 429))
         with self.assertRaises(TripError) as ctx:
-            plan_trip(REQUEST, FakeRouter(), weather, now=NOW)
+            TripPlanner(FakeRouter(), weather).plan(REQUEST, now=NOW)
         self.assertEqual((ctx.exception.code, ctx.exception.status), ("weather_limit", 503))

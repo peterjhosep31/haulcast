@@ -187,11 +187,7 @@ class TomTomClient:
         Fewer than `count` routes come back when the road network leaves no
         real alternative.
         """
-        found = self._calculate(
-            [origin.latlon, destination.latlon], departure, load_lb, count - 1, ROUTE_TIMEOUT_S
-        )
-        if not found:
-            raise NoRouteFound("No truck route was found between these places.")
+        found = self._direct(origin, destination, departure, load_lb, count - 1)
 
         if len(found) < count:
             found += self._detours(found, origin, destination, departure, load_lb, count - len(found))
@@ -251,12 +247,18 @@ class TomTomClient:
 
         It is the same route `routes` puts first, so it becomes route A of the plan.
         """
+        return self._direct(origin, destination, departure, load_lb, 0)[0]
+
+    def _direct(
+        self, origin: Place, destination: Place, departure: datetime, load_lb: float, alternatives: int
+    ) -> list[ProviderRoute]:
+        """The provider's own routes from origin to destination, best first; there is always one."""
         found = self._calculate(
-            [origin.latlon, destination.latlon], departure, load_lb, 0, ROUTE_TIMEOUT_S
+            [origin.latlon, destination.latlon], departure, load_lb, alternatives, ROUTE_TIMEOUT_S
         )
         if not found:
             raise NoRouteFound("No truck route was found between these places.")
-        return found[0]
+        return found
 
     def _detour(
         self,

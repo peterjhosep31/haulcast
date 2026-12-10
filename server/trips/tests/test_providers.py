@@ -210,6 +210,22 @@ class TomTomGeocodeTests(TestCase):
         self.assertEqual(self.requests[0].url.params["countrySet"], "US,CA")
         self.assertEqual(self.requests[0].url.params["key"], SECRET)
 
+    def test_text_typed_by_the_user_stays_inside_its_own_url_segment(self):
+        # Slashes, question marks and fragments in a name must not reach another path or add a
+        # parameter such as a second `key`: the name is one encoded segment and nothing else.
+        names = ["../../admin", "a/b?key=evil#frag", "%2e%2e/%2e%2e/", "Dallas&limit=9999", "x\r\nHost: evil"]
+        for name in names:
+            with self.subTest(name=name):
+                self.requests.clear()
+                cache.clear()
+                self.client([tt_place("Dallas, TX", 32.7779, -96.7962)]).geocode(name)
+
+                url = self.requests[0].url
+                self.assertEqual(url.host, "api.tomtom.com")
+                self.assertRegex(url.raw_path.decode().split("?")[0], r"^/search/2/geocode/[^/]+\.json$")
+                self.assertEqual(url.params.get_list("key"), [SECRET])
+                self.assertEqual(url.params["limit"], "1")
+
     def test_numbered_address_is_used(self):
         result = tt_place("1600 Pennsylvania Ave NW, Washington, DC", 38.9, -77.0, "Point Address")
         self.assertEqual(self.client([result]).geocode("1600 Pennsylvania Ave").lat, 38.9)

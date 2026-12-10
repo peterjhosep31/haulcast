@@ -1,8 +1,8 @@
 import type { Route, TripPlan } from '../types/trip'
 import { formatDuration } from './format'
 
-export function routeById(plan: TripPlan, id: string | null): Route | undefined {
-  return plan.routes.find((route) => route.id === id)
+export function routeById(plan: TripPlan | null, id: string | null | undefined): Route | undefined {
+  return plan?.routes.find((route) => route.id === id)
 }
 
 /** The route the server recommends, if any. */

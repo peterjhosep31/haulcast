@@ -26,15 +26,15 @@ function defaultValues(): FormValues {
 
 const FIELDS: readonly (keyof FormValues)[] = ['origin', 'destination', 'departure', 'load_lb', 'interval_mi']
 
+const isField = (name: string): name is keyof FormValues => (FIELDS as readonly string[]).includes(name)
+
 function serverFieldErrors(error: ApiError | null): FormErrors {
   const errors: FormErrors = {}
   if (!error) return errors
   for (const [name, messages] of Object.entries(error.fields ?? {})) {
-    if ((FIELDS as readonly string[]).includes(name) && messages[0]) errors[name as keyof FormValues] = messages[0]
+    if (isField(name) && messages[0]) errors[name] = messages[0]
   }
-  if (error.field && (FIELDS as readonly string[]).includes(error.field)) {
-    errors[error.field as keyof FormValues] = error.message
-  }
+  if (error.field && isField(error.field)) errors[error.field] = error.message
   return errors
 }
 
