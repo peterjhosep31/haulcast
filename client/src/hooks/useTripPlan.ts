@@ -12,9 +12,11 @@ interface PlanState {
   /** While loading: the first route of the new trip, which arrives before the plan. */
   preview: TripPreview | null
   error: ApiError | null
+  /** The last trip asked for, to plan it again with other options. */
+  request: TripRequest | null
 }
 
-const INITIAL: PlanState = { status: 'idle', plan: null, preview: null, error: null }
+const INITIAL: PlanState = { status: 'idle', plan: null, preview: null, error: null, request: null }
 
 interface Server {
   /** Resolves true when the server is up (waking it if needed), false if it never answers. */
@@ -35,7 +37,7 @@ export function useTripPlan(server: Server) {
       const controller = new AbortController()
       current.current = controller
       const { signal } = controller
-      setState((previous) => ({ ...previous, status: 'loading', preview: null, error: null }))
+      setState((previous) => ({ ...previous, status: 'loading', preview: null, error: null, request }))
 
       try {
         if (!(await ensureReady(signal))) {
@@ -51,7 +53,7 @@ export function useTripPlan(server: Server) {
           .catch(() => {})
 
         const plan = await planTrip(request, signal)
-        if (!signal.aborted) setState({ status: 'success', plan, preview: null, error: null })
+        if (!signal.aborted) setState({ status: 'success', plan, preview: null, error: null, request })
       } catch (error) {
         if (signal.aborted) return
         const apiError = asApiError(error)

@@ -61,6 +61,11 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
       <p className="card__stats">
         <strong>{formatMiles(route.distance_mi)}</strong> · <strong>{formatDuration(route.duration_s)}</strong>
       </p>
+      {route.rests.length > 0 && (
+        <p className="card__rests">
+          {formatDuration(route.driving_s)} driving + {formatDuration(route.required_rest_s)} rest
+        </p>
+      )}
       <p className="card__arrival">Arrives {formatDateTime(route.arrival)}</p>
 
       <div

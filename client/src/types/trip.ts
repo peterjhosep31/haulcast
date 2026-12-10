@@ -43,11 +43,28 @@ export interface RouteSummary {
   has_no_travel: boolean
 }
 
+/** A legal rest: a 30-minute break after 8 h of driving, or 10 h off duty after 11 h. */
+export interface RestStop {
+  kind: 'break' | 'off_duty'
+  mile: number
+  lat: number
+  lon: number
+  start: string
+  end: string
+}
+
 export interface Route {
   id: string
   forced: boolean
   distance_mi: number
+  /** The whole trip: the rests are in it when the plan includes them. */
   duration_s: number
+  /** Time at the wheel. */
+  driving_s: number
+  /** The rests the rules ask for, whether or not the plan includes them. */
+  required_rest_s: number
+  /** The rests taken: empty when the plan does not include them. */
+  rests: RestStop[]
   arrival: string
   geometry: LngLat[]
   summary: RouteSummary
@@ -124,6 +141,8 @@ export interface TripPlan {
   overweight: boolean
   max_legal_load_lb: number
   interval_mi: IntervalMi
+  /** The arrival times include the legal rests. */
+  include_rests: boolean
   routes: Route[]
   recommendation: Recommendation
   heatmap: Heatmap
@@ -145,6 +164,8 @@ export interface TripRequest {
   departure: string
   load_lb: number
   interval_mi: IntervalMi
+  /** Add the legal rests to the arrival times. Left out, the trip is driven straight through. */
+  include_rests?: boolean
 }
 
 /** Which checkpoint of which route is open on the map. */

@@ -27,6 +27,7 @@ import {
   routesGeoJson,
 } from './geojson'
 import { HeatmapLayer } from './HeatmapLayer'
+import { RestMarker } from './RestMarker'
 import { SectorTooltip } from './SectorTooltip'
 import { TruckMarker } from './TruckMarker'
 import {
@@ -288,6 +289,10 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
                 </Marker>
               ) : null
             })}
+
+            {selectedRoute?.rests.map((rest) => (
+              <RestMarker key={rest.start} rest={rest} routeId={selectedRoute.id} />
+            ))}
 
             {hasHeatmap && truck && selectedRoute && (
               <TruckMarker

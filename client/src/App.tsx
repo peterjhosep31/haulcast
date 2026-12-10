@@ -14,7 +14,7 @@ const TripMap = lazy(() => import('./map/TripMap'))
 
 function App() {
   const server = useServerStatus()
-  const { status, plan: lastPlan, preview, error, submit, cancel } = useTripPlan(server)
+  const { status, plan: lastPlan, preview, error, request, submit, cancel } = useTripPlan(server)
 
   // A new trip's first route replaces the previous plan on screen as soon as it arrives.
   const plan = preview ? null : lastPlan
@@ -41,6 +41,10 @@ function App() {
   // Once a plan is on screen the form steps aside so the answer is in view. It stays mounted,
   // so nothing typed is lost, and it comes back for a new trip or when the server refuses one.
   const formFolded = plan !== null && editing !== plan && !loading && !error
+  // The same trip again, with the legal rests added to its times or taken out.
+  const planWithRests = (include: boolean) => {
+    if (request) void submit({ ...request, include_rests: include })
+  }
   const editTrip = () => {
     setEditing(plan)
     window.requestAnimationFrame(() => document.getElementById('origin')?.focus())
@@ -69,6 +73,7 @@ function App() {
             onOpenCheckpoint={openCheckpoint}
             stale={loading}
             onEdit={formFolded ? editTrip : undefined}
+            onRests={planWithRests}
           />
         )}
         {!plan && !preview && !loading && (

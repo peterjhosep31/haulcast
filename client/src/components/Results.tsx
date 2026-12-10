@@ -16,6 +16,8 @@ interface Props {
   stale: boolean
   /** Shows the trip form again. Given only while the form is out of the way. */
   onEdit?: () => void
+  /** Plans the same trip with the legal rests (true) or without them. */
+  onRests: (include: boolean) => void
 }
 
 /** Best route first, routes that cross No Travel conditions last. */
@@ -25,7 +27,7 @@ function inRankOrder(plan: TripPlan): Route[] {
   return [...plan.routes].sort((a, b) => position(a.id) - position(b.id) || a.id.localeCompare(b.id))
 }
 
-export function Results({ plan, selectedId, onSelect, onOpenCheckpoint, stale, onEdit }: Props) {
+export function Results({ plan, selectedId, onSelect, onOpenCheckpoint, stale, onEdit, onRests }: Props) {
   const best = recommendedRoute(plan)
   const title = useRef<HTMLHeadingElement>(null)
 
@@ -55,7 +57,7 @@ export function Results({ plan, selectedId, onSelect, onOpenCheckpoint, stale, o
       </section>
 
       <Recommendation plan={plan} />
-      <Notices plan={plan} />
+      <Notices plan={plan} busy={stale} onRests={onRests} />
 
       <section aria-label="Routes">
         <ul className="cards">

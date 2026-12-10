@@ -1,4 +1,4 @@
-import type { Checkpoint, HeatmapCell, HeatmapPosition, LevelKey, LngLat, Route, RiskValue, TripPlan } from './types/trip'
+import type { Checkpoint, HeatmapCell, HeatmapPosition, LevelKey, LngLat, RestStop, Route, RiskValue, TripPlan } from './types/trip'
 
 export function makeCheckpoint(overrides: Partial<Checkpoint> = {}): Checkpoint {
   return {
@@ -17,7 +17,14 @@ export function makeCheckpoint(overrides: Partial<Checkpoint> = {}): Checkpoint 
 
 export function makeRoute(
   id: string,
-  overrides: { duration_s?: number; miles?: Partial<Record<LevelKey, number>>; geometry?: LngLat[]; checkpoints?: Checkpoint[] } = {},
+  overrides: {
+    duration_s?: number
+    miles?: Partial<Record<LevelKey, number>>
+    geometry?: LngLat[]
+    checkpoints?: Checkpoint[]
+    required_rest_s?: number
+    rests?: RestStop[]
+  } = {},
 ): Route {
   const miles = { low: 100, moderate: 0, high: 0, severe: 0, no_travel: 0, ...overrides.miles }
   return {
@@ -25,6 +32,9 @@ export function makeRoute(
     forced: false,
     distance_mi: Object.values(miles).reduce((a, b) => a + b, 0),
     duration_s: overrides.duration_s ?? 36_000,
+    driving_s: (overrides.duration_s ?? 36_000) - (overrides.rests ?? []).reduce((sum, r) => sum + (Date.parse(r.end) - Date.parse(r.start)) / 1000, 0),
+    required_rest_s: overrides.required_rest_s ?? 0,
+    rests: overrides.rests ?? [],
     arrival: '2026-12-10T22:00:00Z',
     geometry: overrides.geometry ?? [[-105, 41], [-104, 40]],
     summary: {
@@ -71,6 +81,7 @@ export function makePlan(
     overweight: false,
     max_legal_load_lb: 45_000,
     interval_mi: 25,
+    include_rests: false,
     routes,
     recommendation: { route_id: routes[0]?.id ?? null, criterion: 'duration', reason: '', ranking: [], excluded: [] },
     heatmap: {

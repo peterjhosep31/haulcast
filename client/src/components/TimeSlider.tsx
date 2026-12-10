@@ -27,6 +27,10 @@ function truckText(route: Route | undefined, truck: TruckState | null): string |
   if (!route || !truck) return null
   if (truck.status === 'before') return `Truck on route ${route.id}: not departed yet`
   if (truck.status === 'arrived') return `Truck on route ${route.id}: arrived`
+  if (truck.status === 'resting') {
+    const rest = truck.rest?.kind === 'off_duty' ? '10-hour rest' : '30-minute break'
+    return `Truck on route ${route.id}: ${rest} at mile ${Math.round(truck.mile)} of ${Math.round(truck.totalMiles)}`
+  }
   return `Truck on route ${route.id}: mile ${Math.round(truck.mile)} of ${Math.round(truck.totalMiles)}`
 }
 
