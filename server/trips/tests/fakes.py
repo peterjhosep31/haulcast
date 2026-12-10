@@ -45,6 +45,9 @@ class FakeRouter:
             return []
         return [place for place in self._places.values() if place.name.lower().startswith(query.lower())]
 
+    def reverse(self, lat: float, lon: float) -> Place:
+        return Place(f"Town near {lat}, {lon}", lat, lon)
+
     def main_route(self, origin, destination, departure, load_lb):
         if self._route_error:
             raise self._route_error

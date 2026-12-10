@@ -75,6 +75,13 @@ class PointField(serializers.ListField):
         raise serializers.ValidationError("The point must be in North America as [latitude, longitude].")
 
 
+class ReverseQuerySerializer(serializers.Serializer):
+    """A point picked on the map: it has to be where the routing provider covers."""
+
+    lat = serializers.FloatField(min_value=MIN_LAT, max_value=MAX_LAT)
+    lon = serializers.FloatField(min_value=MIN_LON, max_value=MAX_LON)
+
+
 class TripRequestSerializer(serializers.Serializer):
     origin = serializers.CharField(max_length=200)
     destination = serializers.CharField(max_length=200)

@@ -114,6 +114,7 @@ REST_FRAMEWORK = {
         "preview": os.getenv("PREVIEW_RATE_LIMIT", "40/min"),
         "heatmap": os.getenv("HEATMAP_RATE_LIMIT", "60/min"),
         "suggest": os.getenv("SUGGEST_RATE_LIMIT", "120/min"),
+        "reverse": os.getenv("REVERSE_RATE_LIMIT", "60/min"),
     },
     # How many proxies sit in front of the server (Render: 1). The client's address is
     # then the one that proxy saw, read from the end of X-Forwarded-For. With none (0),

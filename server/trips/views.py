@@ -15,9 +15,10 @@ from rest_framework.serializers import Serializer
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from .providers.base import ProviderError
+from .providers.base import PlaceNotFound, ProviderError
 from .serializers import (
     HeatmapRequestSerializer,
+    ReverseQuerySerializer,
     TripRequestSerializer,
     heatmap_to_dict,
     plan_to_dict,
@@ -58,6 +59,24 @@ class Suggest(ApiView):
         except ProviderError as error:
             raise TripError("suggest_unavailable", error.message, 502) from None
         return Response({"suggestions": [{"label": p.name, "lat": p.lat, "lon": p.lon} for p in places]})
+
+
+class Reverse(ApiView):
+    """The town a point picked on the map belongs to, so the form can show a name for it."""
+
+    throttle_scope = "reverse"
+
+    def get(self, request: Request) -> Response:
+        query = ReverseQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        router, _ = _providers()
+        try:
+            place = router.reverse(query.validated_data["lat"], query.validated_data["lon"])
+        except PlaceNotFound as error:
+            raise TripError("place_not_found", error.message, 422) from None
+        except ProviderError as error:
+            raise TripError("reverse_unavailable", error.message, 502) from None
+        return Response({"label": place.name, "lat": place.lat, "lon": place.lon})
 
 
 class TripEndpoint(ApiView):

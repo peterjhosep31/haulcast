@@ -4,17 +4,20 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HeatmapStatus } from '../components/HeatmapStatus'
+import { PickBanner } from '../components/PickBanner'
 import { RiskLegend } from '../components/RiskLegend'
 import { TimeSlider } from '../components/TimeSlider'
 import { useForecastClock } from '../hooks/useForecastClock'
 import type { useHeatmap } from '../hooks/useHeatmap'
+import type { MapPicker } from '../hooks/useMapPicker'
+import { FIELD_LETTER } from '../lib/picking'
 import { formatDateTime } from '../lib/format'
 import { hourTimeMs } from '../lib/forecast'
 import { conditionsAt, nearestCell } from '../lib/heatmapWeather'
 import { routeById } from '../lib/routes'
 import { checkpointNear } from '../lib/sector'
 import { truckAt } from '../lib/truckPosition'
-import type { CheckpointRef, HeatmapCell, TripPlan, TripPreview } from '../types/trip'
+import type { CheckpointRef, HeatmapCell, Pins, TripPlan, TripPreview } from '../types/trip'
 import { CheckpointPopup } from './CheckpointPopup'
 import {
   checkpointsGeoJson,
@@ -27,6 +30,7 @@ import {
   routesGeoJson,
 } from './geojson'
 import { HeatmapLayer } from './HeatmapLayer'
+import { PlacePin } from './PlacePin'
 import { RestMarker } from './RestMarker'
 import { SectorTooltip } from './SectorTooltip'
 import { TruckMarker } from './TruckMarker'
@@ -66,6 +70,10 @@ interface Props {
   onSelectRoute: (id: string) => void
   open: CheckpointRef | null
   onOpenCheckpoint: (ref: CheckpointRef | null) => void
+  /** Picking the ends of a trip: while it is on, a click on the map sets the next end. */
+  picker: MapPicker
+  /** The places the form has picked, marked A and B. */
+  pins: Pins
 }
 
 /** Clicks on our own HTML on top of the map (tags, popup) must not count as map clicks. */
@@ -104,7 +112,17 @@ function sectorUnder(plan: TripPlan | null, event: MapLayerMouseEvent): Checkpoi
 
 const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRoute, open, onOpenCheckpoint }: Props) {
+export default function TripMap({
+  plan,
+  preview,
+  heatmap,
+  selectedId,
+  onSelectRoute,
+  open,
+  onOpenCheckpoint,
+  picker,
+  pins,
+}: Props) {
   const mapRef = useRef<MapRef>(null)
   const [ready, setReady] = useState(false)
   const [pointer, setPointer] = useState(false)
@@ -148,6 +166,11 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
   const handleClick = useCallback(
     (event: MapLayerMouseEvent) => {
       if (isOverlayClick(event)) return
+      if (picker.target) {
+        // `wrap` brings a point on another copy of the world back to -180..180.
+        const { lat, lng } = event.lngLat.wrap()
+        return picker.pick(lat, lng)
+      }
       const feature = event.features?.[0]
       const target = feature && featureTarget(feature)
       if (!target) return onOpenCheckpoint(null)
@@ -160,7 +183,7 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
         onOpenCheckpoint(null)
       }
     },
-    [onOpenCheckpoint, onSelectRoute],
+    [onOpenCheckpoint, onSelectRoute, picker],
   )
 
   const openRoute = routeById(plan, open?.routeId)
@@ -220,8 +243,8 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
         ref={mapRef}
         initialViewState={INITIAL_VIEW}
         mapStyle={baseMapFailed ? PLAIN_STYLE : MAP_STYLE}
-        interactiveLayerIds={plan ? INTERACTIVE_LAYERS : []}
-        cursor={pointer ? 'pointer' : ''}
+        interactiveLayerIds={plan && !picker.target ? INTERACTIVE_LAYERS : []}
+        cursor={picker.target ? 'crosshair' : pointer ? 'pointer' : ''}
         onLoad={(event) => {
           setLabelsId(firstLabelLayer(event.target))
           setReady(true)
@@ -240,6 +263,11 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
         attributionControl={{ compact: true }}
         style={{ width: '100%', height: '100%' }}
       >
+        {pins.origin && <PlacePin letter={FIELD_LETTER.origin} name="Origin" position={pins.origin} />}
+        {pins.destination && (
+          <PlacePin letter={FIELD_LETTER.destination} name="Destination" position={pins.destination} />
+        )}
+
         {previewData && (
           <Source id={PREVIEW_SOURCE} type="geojson" data={previewData}>
             {previewLines.map((layer) => (
@@ -340,6 +368,7 @@ export default function TripMap({ plan, preview, heatmap, selectedId, onSelectRo
           </div>
         )}
       </div>
+      <PickBanner picker={picker} />
       <RiskLegend />
       {baseMapFailed && (
         <p className="map__note" role="status">

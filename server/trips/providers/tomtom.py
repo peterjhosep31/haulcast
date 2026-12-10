@@ -63,6 +63,11 @@ SUGGEST_CACHE_TTL_S = 60 * 60
 SUGGEST_TIMEOUT_S = 5
 SUGGEST_MIN_CHARS = 2
 SUGGEST_LIMIT = 6
+# A point picked on the map is named after the town it belongs to; one in the countryside
+# takes the nearest town within this radius. Places do not move: the name is cached for a day.
+REVERSE_RADIUS_M = 25_000
+REVERSE_TIMEOUT_S = 5
+REVERSE_DECIMALS = 4  # about 11 m: a click is not more exact than that
 COUNTRIES = "US,CA"
 # Geocoder answers trusted as they are; a bare street is not a useful trip end.
 MIN_MATCH_CONFIDENCE = 0.8
@@ -148,6 +153,32 @@ class TomTomClient:
             places.append(Place(label, position["lat"], position["lon"]))
         self._cache.set(cache_key, places, SUGGEST_CACHE_TTL_S)
         return places
+
+    def reverse(self, lat: float, lon: float) -> Place:
+        """The town or city a point on the map belongs to, at the point itself.
+
+        The place keeps the clicked coordinates (that is where the trip starts or
+        ends) and takes the town's name. A point at sea, or outside the US and
+        Canada, is not a place a truck can be sent from.
+        """
+        lat, lon = round(lat, REVERSE_DECIMALS), round(lon, REVERSE_DECIMALS)
+        cache_key = f"tomtom:reverse:{lat}:{lon}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        data = self._get(
+            f"/search/2/reverseGeocode/{lat},{lon}.json",
+            {"radius": REVERSE_RADIUS_M, "entityType": "Municipality", "returnSpeedLimit": "false"},
+            timeout=REVERSE_TIMEOUT_S,
+        )
+        address = ((data.get("addresses") or [{}])[0]).get("address") or {}
+        label = address.get("freeformAddress")
+        if not label or address.get("countryCode") not in COUNTRIES.split(","):
+            raise PlaceNotFound("No town or city was found near this point. Pick a point in the US or Canada.")
+        place = Place(label, lat, lon)
+        self._cache.set(cache_key, place, GEOCODE_CACHE_TTL_S)
+        return place
 
     def _geocode(self, query: str) -> Place:
         """Structured geocoding first, then a fuzzy search limited to cities and regions.

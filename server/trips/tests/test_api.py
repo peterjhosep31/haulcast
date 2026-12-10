@@ -14,6 +14,7 @@ URL = "/api/trips/plan/"
 PREVIEW_URL = "/api/trips/preview/"
 HEATMAP_URL = "/api/trips/heatmap/"
 SUGGEST_URL = "/api/places/suggest/"
+REVERSE_URL = "/api/places/reverse/"
 
 
 def valid_body(**overrides):
@@ -339,6 +340,50 @@ class SuggestEndpointTests(SimpleTestCase):
             for _ in range(2):
                 self.client.get(SUGGEST_URL, {"q": "dal"})
             response = self.client.get(SUGGEST_URL, {"q": "dal"})
+
+        self.assertEqual((response.status_code, response.json()["error"]["code"]), (429, "rate_limited"))
+
+
+class ReverseEndpointTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.router = FakeRouter()
+        patcher = mock.patch("trips.views.default_providers", lambda: (self.router, FakeWeather()))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_names_the_point(self):
+        response = self.client.get(REVERSE_URL, {"lat": "41.14", "lon": "-104.82"})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), {"label": "Town near 41.14, -104.82", "lat": 41.14, "lon": -104.82})
+
+    def test_points_outside_north_america_are_refused_before_asking_anyone(self):
+        with mock.patch.object(self.router, "reverse") as reverse:
+            for query in ({"lat": "48.85", "lon": "2.35"}, {"lat": "95", "lon": "-100"}, {"lat": "x", "lon": "-100"}, {}):
+                response = self.client.get(REVERSE_URL, query)
+                self.assertEqual((response.status_code, response.json()["error"]["code"]), (400, "invalid_request"), query)
+        reverse.assert_not_called()
+
+    def test_a_point_with_no_town_is_unprocessable(self):
+        with mock.patch.object(self.router, "reverse", side_effect=PlaceNotFound("No town or city was found near this point.")):
+            response = self.client.get(REVERSE_URL, {"lat": "30", "lon": "-90"})
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["code"], "place_not_found")
+
+    def test_a_failing_provider_is_a_bad_gateway(self):
+        with mock.patch.object(self.router, "reverse", side_effect=ProviderError("TomTom is not answering.")):
+            response = self.client.get(REVERSE_URL, {"lat": "30", "lon": "-90"})
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["error"]["code"], "reverse_unavailable")
+
+    def test_has_its_own_rate_limit(self):
+        with mock.patch.object(ScopedRateThrottle, "THROTTLE_RATES", {"reverse": "2/min"}):
+            for _ in range(2):
+                self.client.get(REVERSE_URL, {"lat": "30", "lon": "-90"})
+            response = self.client.get(REVERSE_URL, {"lat": "30", "lon": "-90"})
 
         self.assertEqual((response.status_code, response.json()["error"]["code"]), (429, "rate_limited"))
 

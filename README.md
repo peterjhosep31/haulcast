@@ -112,6 +112,7 @@ export default {
 | `PREVIEW_RATE_LIMIT` | `40/min` | First-route previews allowed per client IP |
 | `HEATMAP_RATE_LIMIT` | `60/min` | Heatmap chunks allowed per client IP |
 | `SUGGEST_RATE_LIMIT` | `120/min` | City suggestions allowed per client IP |
+| `REVERSE_RATE_LIMIT` | `60/min` | Map points named per client IP |
 
 **Client** (`client/.env.local`)
 
@@ -163,6 +164,10 @@ A free server sleeps when idle. The page asks `/api/health/` as soon as it opens
 - **Under the slider**, a strip shows the weather where the truck is at the slider's time, from the heatmap point nearest to the truck. It changes as the slider or Play moves the truck and the hour.
 - The shaded area is made of blurred circles, one per cell, each coloured by its own risk. It does not use MapLibre's `heatmap` layer, which adds up nearby points: there the colour depends on how many cells are close together, so a corridor that is uniformly High could be drawn as No Travel where routes meet.
 
+## Picking the trip's ends on the map
+
+Next to each place field there is a pin button, and below them **Choose A and B on the map**. While picking, a banner over the map says which point is wanted, the cursor becomes a crosshair and the next click sets it: A first and then B (or just the one whose pin was pressed). The server names the point after the town it belongs to (TomTom reverse geocoding, at most 25 km away), so the form shows "Erie, CO" rather than coordinates, and the trip starts exactly where the driver clicked. A click at sea or outside the US and Canada is refused with the reason and the same end stays waiting; if the naming service is down the point is used with its coordinates as its name. Esc or Cancel stops picking. Picked places (and cities chosen from the suggestions) are marked A and B on the map.
+
 ## How the recommendation is made
 
 Routes that cross a **No Travel** checkpoint are left out. The rest are compared in the order the assessment asks for: fewest **Severe** miles, then fewest **High** miles, then lowest **average risk**, then shortest **travel time**. Severe and High miles are compared exactly. Average risk only separates two routes when they differ by more than 0.05 (on the 0-4 scale): below that they tie on risk and the faster one wins, because 0.09 against 0.10 is a rounding difference that should not send a truck hours out of its way (Seattle to Missoula did exactly that before this margin). The `reason` says which criterion decided, names the route it beat, and says what the choice costs when the recommended route is not the fastest. If every route has a No Travel checkpoint the answer is "do not travel", with no route.
@@ -198,6 +203,7 @@ TomTom is asked for the fastest truck route and up to two alternatives. When it 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/health/` | Returns `{"status": "ok"}` |
+| GET | `/api/places/reverse/?lat=&lon=` | The town or city a point picked on the map belongs to, at that point: `{"label", "lat", "lon"}`. `422 place_not_found` for the sea or a point outside the US and Canada; `400` outside North America |
 | GET | `/api/places/suggest/?q=` | Up to 6 US and Canadian cities that start like `q` (2+ characters), each with its coordinates: `{"suggestions": [{"label", "lat", "lon"}]}` |
 | POST | `/api/trips/preview/` | The provider's best route only (it becomes route A of the plan) |
 | POST | `/api/trips/plan/` | Plans a trip: 3 routes, checkpoints with ETA, weather and risk, the recommendation, and where the heatmap has points |

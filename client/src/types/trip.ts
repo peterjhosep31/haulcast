@@ -155,6 +155,12 @@ export interface PlaceSuggestion {
   lon: number
 }
 
+/** The two ends of a trip. */
+export type PlaceField = 'origin' | 'destination'
+
+/** Where the form's picked places are on the map, for the markers A and B. */
+export type Pins = Record<PlaceField, LngLat | null>
+
 export interface TripRequest {
   origin: string
   destination: string

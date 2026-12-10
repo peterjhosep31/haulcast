@@ -314,6 +314,60 @@ class TomTomGeocodeTests(TestCase):
             TomTomClient("")
 
 
+class TomTomReverseTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.requests: list[httpx.Request] = []
+
+    def client(self, addresses, status=200):
+        def handler(request):
+            self.requests.append(request)
+            return httpx.Response(status, json={"addresses": addresses})
+
+        return TomTomClient(SECRET, client=mock_client(handler), sleep=no_sleep)
+
+    @staticmethod
+    def town(label="Cheyenne, WY", country="US"):
+        return {"address": {"freeformAddress": label, "countryCode": country}}
+
+    def test_a_point_is_named_after_its_town_and_keeps_its_coordinates(self):
+        client = self.client([self.town()])
+
+        place = client.reverse(41.13999, -104.82024)
+
+        self.assertEqual(place, Place("Cheyenne, WY", 41.14, -104.8202))
+        request = self.requests[0]
+        self.assertEqual(unquote(request.url.path), "/search/2/reverseGeocode/41.14,-104.8202.json")
+        self.assertEqual(request.url.params["entityType"], "Municipality")
+        self.assertEqual(request.url.params["radius"], "25000")
+
+    def test_canada_is_covered(self):
+        self.assertEqual(self.client([self.town("Toronto ON", "CA")]).reverse(43.65, -79.38).name, "Toronto ON")
+
+    def test_the_sea_has_no_town(self):
+        with self.assertRaises(PlaceNotFound):
+            self.client([]).reverse(27.0, -90.0)
+
+    def test_mexico_is_outside_the_service_area(self):
+        with self.assertRaises(PlaceNotFound):
+            self.client([self.town("Monterrey, Nuevo León", "MX")]).reverse(25.7, -100.3)
+
+    def test_an_answer_without_a_name_is_not_a_place(self):
+        with self.assertRaises(PlaceNotFound):
+            self.client([{"address": {"countryCode": "US"}}]).reverse(41.0, -104.0)
+
+    def test_is_cached_and_a_nearby_click_shares_the_answer(self):
+        client = self.client([self.town()])
+        client.reverse(41.14, -104.8202)
+        client.reverse(41.140001, -104.820199)
+        self.assertEqual(len(self.requests), 1)
+
+    def test_a_failing_provider_is_an_error_that_never_shows_the_key(self):
+        with self.assertRaises(ProviderError) as ctx:
+            self.client([], status=500).reverse(41.0, -104.0)
+        self.assertNotIn(SECRET, ctx.exception.message)
+
+
 class TomTomSuggestTests(TestCase):
     def setUp(self):
         cache.clear()

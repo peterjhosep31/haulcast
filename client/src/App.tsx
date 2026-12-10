@@ -1,13 +1,14 @@
-import { Suspense, lazy, useState } from 'react'
+import { Suspense, lazy, useRef, useState } from 'react'
 import { MapBoundary } from './components/MapBoundary'
 import { PlanStatus } from './components/PlanStatus'
 import { PreviewCard } from './components/PreviewCard'
 import { Results } from './components/Results'
-import { TripForm } from './components/TripForm'
+import { TripForm, type TripFormHandle } from './components/TripForm'
 import { useHeatmap } from './hooks/useHeatmap'
+import { useMapPicker } from './hooks/useMapPicker'
 import { useServerStatus } from './hooks/useServerStatus'
 import { useTripPlan } from './hooks/useTripPlan'
-import type { CheckpointRef, TripPlan } from './types/trip'
+import type { CheckpointRef, Pins, TripPlan, TripRequest } from './types/trip'
 
 // The map library is large: load it after the form is on screen.
 const TripMap = lazy(() => import('./map/TripMap'))
@@ -25,6 +26,10 @@ function App() {
   const [opened, setOpened] = useState<{ plan: TripPlan; ref: CheckpointRef } | null>(null)
   // The plan whose form the driver reopened with "Edit trip".
   const [editing, setEditing] = useState<TripPlan | null>(null)
+  // The ends of the trip can be picked on the map: the form is what a click fills in.
+  const formRef = useRef<TripFormHandle>(null)
+  const picker = useMapPicker(formRef)
+  const [pins, setPins] = useState<Pins>({ origin: null, destination: null })
 
   const defaultId = plan ? (plan.recommendation.route_id ?? plan.routes[0]?.id ?? null) : null
   const selectedId = plan && choice?.plan === plan ? choice.id : defaultId
@@ -38,6 +43,10 @@ function App() {
   const openCheckpoint = (ref: CheckpointRef | null) => setOpened(plan && ref ? { plan, ref } : null)
 
   const loading = status === 'loading'
+  const submitTrip = (trip: TripRequest) => {
+    picker.cancel()
+    return submit(trip)
+  }
   // Once a plan is on screen the form steps aside so the answer is in view. It stays mounted,
   // so nothing typed is lost, and it comes back for a new trip or when the server refuses one.
   const formFolded = plan !== null && editing !== plan && !loading && !error
@@ -59,7 +68,15 @@ function App() {
         </header>
 
         <div hidden={formFolded}>
-          <TripForm loading={loading} serverError={error} onSubmit={submit} />
+          <TripForm
+            ref={formRef}
+            loading={loading}
+            serverError={error}
+            onSubmit={submitTrip}
+            picking={picker.target?.field ?? null}
+            onPickOnMap={picker.start}
+            onPinsChange={setPins}
+          />
         </div>
 
         <PlanStatus loading={loading} server={server.status} preview={preview} onCancel={cancel} />
@@ -94,6 +111,8 @@ function App() {
               onSelectRoute={selectRoute}
               open={open}
               onOpenCheckpoint={openCheckpoint}
+              picker={picker}
+              pins={pins}
             />
           </Suspense>
         </MapBoundary>

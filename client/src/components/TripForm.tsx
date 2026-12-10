@@ -1,16 +1,29 @@
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { useImperativeHandle, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type Ref } from 'react'
 import type { ApiError } from '../api/client'
 import { formatWeight, localInputToIso, localZoneName, nextFullHour, toLocalInputValue } from '../lib/format'
+import { pinsOf } from '../lib/places'
 import { PlaceInput } from './PlaceInput'
 import { EMPTY_TRUCK_LB, LEGAL_GROSS_LB, MAX_LOAD_LB, grossWeight } from '../lib/truck'
 import { INTERVALS, validate, type FormErrors, type FormValues } from '../lib/validation'
-import type { IntervalMi, PlaceSuggestion, TripRequest } from '../types/trip'
+import type { IntervalMi, Pins, PlaceField, PlaceSuggestion, TripRequest } from '../types/trip'
+
+/** What the map can do to the form: set one end of the trip from a click. */
+export interface TripFormHandle {
+  setPlace: (field: PlaceField, place: PlaceSuggestion) => void
+}
 
 interface Props {
   loading: boolean
   /** The last error from the server, shown next to the field it is about. */
   serverError: ApiError | null
   onSubmit: (request: TripRequest) => void
+  ref?: Ref<TripFormHandle>
+  /** The end the map is waiting for a click on, if any. */
+  picking: PlaceField | null
+  /** Starts picking an end on the map; with `both`, the destination follows the origin. */
+  onPickOnMap: (field: PlaceField, both?: boolean) => void
+  /** The places picked so far, as points for the map's markers. */
+  onPinsChange: (pins: Pins) => void
 }
 
 // A real trip along I-80, where wind is common: a good first thing to try.
@@ -38,12 +51,10 @@ function serverFieldErrors(error: ApiError | null): FormErrors {
   return errors
 }
 
-type PlaceField = 'origin' | 'destination'
-
 const pointOf = (place: PlaceSuggestion | null, text: string): [number, number] | undefined =>
   place && place.label === text.trim() ? [place.lat, place.lon] : undefined
 
-export function TripForm({ loading, serverError, onSubmit }: Props) {
+export function TripForm({ loading, serverError, onSubmit, ref, picking, onPickOnMap, onPinsChange }: Props) {
   const [values, setValues] = useState(defaultValues)
   // The cities picked from the suggestions. A city typed by hand has no entry: the server looks it up.
   const [picked, setPicked] = useState<Record<PlaceField, PlaceSuggestion | null>>({ origin: null, destination: null })
@@ -82,16 +93,23 @@ export function TripForm({ loading, serverError, onSubmit }: Props) {
   const onText = (name: 'departure' | 'load_lb') => (event: ChangeEvent<HTMLInputElement>) =>
     update(name, event.target.value)
 
+  function changePicked(next: Record<PlaceField, PlaceSuggestion | null>) {
+    setPicked(next)
+    onPinsChange(pinsOf(next))
+  }
+
   function onPlaceText(name: PlaceField, text: string) {
     update(name, text)
     // Editing a picked city makes it a typed one again.
-    setPicked((previous) => (previous[name]?.label === text ? previous : { ...previous, [name]: null }))
+    if (picked[name] && picked[name].label !== text) changePicked({ ...picked, [name]: null })
   }
 
   function onPlacePick(name: PlaceField, place: PlaceSuggestion) {
     update(name, place.label)
-    setPicked((previous) => ({ ...previous, [name]: place }))
+    changePicked({ ...picked, [name]: place })
   }
+
+  useImperativeHandle(ref, () => ({ setPlace: onPlacePick }))
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -116,30 +134,44 @@ export function TripForm({ loading, serverError, onSubmit }: Props) {
   return (
     <form ref={formRef} className="form" onSubmit={handleSubmit} noValidate>
       <Field id="origin" label="Origin" error={errors.origin}>
-        <PlaceInput
-          id="origin"
-          value={values.origin}
-          picked={picked.origin}
-          placeholder="Start typing a city (e.g. Dallas)"
-          invalid={!!errors.origin}
-          describedBy={errors.origin ? 'origin-error' : undefined}
-          onChange={(text) => onPlaceText('origin', text)}
-          onPick={(place) => onPlacePick('origin', place)}
-        />
+        <div className="place-row">
+          <PlaceInput
+            id="origin"
+            value={values.origin}
+            picked={picked.origin}
+            placeholder="Start typing a city (e.g. Dallas)"
+            invalid={!!errors.origin}
+            describedBy={errors.origin ? 'origin-error' : undefined}
+            onChange={(text) => onPlaceText('origin', text)}
+            onPick={(place) => onPlacePick('origin', place)}
+          />
+          <MapPinButton field="origin" label="origin" active={picking === 'origin'} onPick={() => onPickOnMap('origin')} />
+        </div>
       </Field>
 
       <Field id="destination" label="Destination" error={errors.destination}>
-        <PlaceInput
-          id="destination"
-          value={values.destination}
-          picked={picked.destination}
-          placeholder="Start typing a city (e.g. Denver)"
-          invalid={!!errors.destination}
-          describedBy={errors.destination ? 'destination-error' : undefined}
-          onChange={(text) => onPlaceText('destination', text)}
-          onPick={(place) => onPlacePick('destination', place)}
-        />
+        <div className="place-row">
+          <PlaceInput
+            id="destination"
+            value={values.destination}
+            picked={picked.destination}
+            placeholder="Start typing a city (e.g. Denver)"
+            invalid={!!errors.destination}
+            describedBy={errors.destination ? 'destination-error' : undefined}
+            onChange={(text) => onPlaceText('destination', text)}
+            onPick={(place) => onPlacePick('destination', place)}
+          />
+          <MapPinButton field="destination" label="destination" active={picking === 'destination'} onPick={() => onPickOnMap('destination')} />
+        </div>
       </Field>
+
+      <button
+        type="button"
+        className="map-pick"
+        onClick={() => onPickOnMap('origin', true)}
+      >
+        <PinIcon /> Choose A and B on the map
+      </button>
 
       <Field
         id="departure"
@@ -241,5 +273,40 @@ function Field({
         )
       )}
     </div>
+  )
+}
+
+function PinIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" className="pin-icon">
+      <path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" />
+    </svg>
+  )
+}
+
+/** Next to a place field: the next click on the map sets that end of the trip. */
+function MapPinButton({
+  field,
+  label,
+  active,
+  onPick,
+}: {
+  field: PlaceField
+  label: string
+  active: boolean
+  onPick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      className="pin-button"
+      data-field={field}
+      aria-pressed={active}
+      aria-label={`Pick the ${label} on the map`}
+      title={`Pick the ${label} on the map`}
+      onClick={onPick}
+    >
+      <PinIcon />
+    </button>
   )
 }
