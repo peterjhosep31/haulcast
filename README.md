@@ -68,6 +68,12 @@ Open http://localhost:5180, enter a trip and press **Plan trip**. The form start
 
 The first time the map is opened the base map tiles take a few seconds to load; the three routes appear when the plan returns (usually 3 to 8 seconds).
 
+## Deploy
+
+- **API on Render:** a Blueprint (`render.yaml`) describes the web service: `gunicorn` with one process and 8 threads (the caches and the rate limit live in memory, so one process keeps them whole), a generated `DJANGO_SECRET_KEY`, `TRUSTED_PROXY_COUNT=1` and Render's own host name allowed automatically. In the dashboard set `TOMTOM_API_KEY` and `CORS_ALLOWED_ORIGINS` (the client's origin).
+- **Client on Vercel:** root directory `client`, framework Vite, and the variable `VITE_API_URL` set to the API's origin. `client/vercel.json` adds the security headers and a CSP that allows the API on `*.onrender.com`.
+- **Free tier:** Render puts an idle service to sleep and waking it takes about a minute. The page asks `/api/health/` when it opens and says so while it waits; an external pinger (cron-job.org, every 10 minutes) keeps it awake.
+
 ## Environment variables
 
 **Server** (`server/.env`, start from `server/env.example`)

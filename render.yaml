@@ -1,0 +1,25 @@
+# Render Blueprint: the API. The client is deployed on Vercel (root directory: client).
+services:
+  - type: web
+    name: haulcast-api
+    runtime: python
+    plan: free
+    rootDir: server
+    buildCommand: pip install -r requirements.txt
+    # One process on purpose: the caches (forecasts, routes) and the rate-limit counters live in
+    # memory, so several processes would each keep their own. Threads serve requests meanwhile.
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 120
+    healthCheckPath: /api/health/
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
+      # Set in the Render dashboard, never in this file:
+      - key: TOMTOM_API_KEY
+        sync: false
+      # The client's origin, e.g. https://haulcast.vercel.app (no trailing slash).
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false

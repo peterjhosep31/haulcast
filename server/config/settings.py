@@ -41,6 +41,9 @@ if not SECRET_KEY:
     SECRET_KEY = "dev-only-insecure-key-change-me"
 
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+# Render tells each service its own host name: no need to type it in DJANGO_ALLOWED_HOSTS.
+if os.getenv("RENDER_EXTERNAL_HOSTNAME"):
+    ALLOWED_HOSTS.append(os.environ["RENDER_EXTERNAL_HOSTNAME"])
 
 # The API keeps no data and has no accounts or sessions: no database, no admin, no cookies.
 INSTALLED_APPS = [

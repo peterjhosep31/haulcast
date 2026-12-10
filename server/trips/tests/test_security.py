@@ -222,3 +222,17 @@ class KeyNeverLoggedTests(SimpleTestCase):
         # TomTom's key travels in the URL, and httpx writes every URL at INFO level.
         for name in ("httpx", "httpcore"):
             self.assertGreaterEqual(logging.getLogger(name).getEffectiveLevel(), logging.WARNING)
+
+
+class RenderHostTests(SimpleTestCase):
+    SETTINGS = "import os; os.environ['DJANGO_SETTINGS_MODULE']='config.settings'; from django.conf import settings; print(settings.ALLOWED_HOSTS)"
+
+    def test_the_host_render_gives_the_service_is_allowed(self):
+        result = start_settings(
+            self.SETTINGS, DJANGO_SECRET_KEY="x", RENDER_EXTERNAL_HOSTNAME="haulcast-api.onrender.com"
+        )
+        self.assertIn("haulcast-api.onrender.com", result.stdout, result.stderr)
+
+    def test_without_it_only_the_configured_hosts_are_allowed(self):
+        result = start_settings(self.SETTINGS, DJANGO_SECRET_KEY="x")
+        self.assertNotIn("onrender", result.stdout, result.stderr)
