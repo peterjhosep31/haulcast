@@ -8,6 +8,16 @@ export function formatWeight(pounds: number): string {
   return `${new Intl.NumberFormat(localeOf()).format(Math.round(pounds))} lb`
 }
 
+/** Only the digits of what was typed in the load field, at most 6 and without leading zeros. */
+export function loadDigits(text: string): string {
+  return text.replace(/\D/g, '').slice(0, 6).replace(/^0+(?=\d)/, '')
+}
+
+/** The load field's digits with thousands separators: "50000" is "50.000" in Spanish and "50,000" in English. */
+export function formatLoadInput(digits: string): string {
+  return digits === '' ? '' : new Intl.NumberFormat(localeOf()).format(Number(digits))
+}
+
 /** "12 h 05 min", or "45 min" under an hour. */
 export function formatDuration(seconds: number): string {
   const totalMinutes = Math.round(seconds / 60)

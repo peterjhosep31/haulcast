@@ -1,6 +1,17 @@
-import { useImperativeHandle, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type Ref } from 'react'
+import {
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from 'react'
 import type { ApiError } from '../api/client'
-import { formatWeight, localInputToIso, localZoneName, nextFullHour, toLocalInputValue } from '../lib/format'
+import { formatLoadInput, formatWeight, loadDigits, localInputToIso, localZoneName, nextFullHour, toLocalInputValue } from '../lib/format'
 import { pinsOf } from '../lib/places'
 import { PlaceInput } from './PlaceInput'
 import { EMPTY_TRUCK_LB, LEGAL_GROSS_LB, MAX_LOAD_LB, grossWeight } from '../lib/truck'
@@ -83,6 +94,9 @@ export function TripForm({
     fields: new Set(),
   })
   const formRef = useRef<HTMLFormElement>(null)
+  const loadRef = useRef<HTMLInputElement>(null)
+  // How many digits sat before the caret when the load was edited, to put the caret back after the separators move.
+  const loadCaret = useRef<number | null>(null)
 
   const zone = useMemo(() => localZoneName(), [])
   const load = Number(values.load_lb)
@@ -108,8 +122,49 @@ export function TripForm({
     })
   }
 
-  const onText = (name: 'departure' | 'load_lb') => (event: ChangeEvent<HTMLInputElement>) =>
-    update(name, event.target.value)
+  const onText = (name: 'departure') => (event: ChangeEvent<HTMLInputElement>) => update(name, event.target.value)
+
+  function onLoadChange(event: ChangeEvent<HTMLInputElement>) {
+    const { value, selectionStart } = event.target
+    loadCaret.current = value.slice(0, selectionStart ?? value.length).replace(/\D/g, '').length
+    update('load_lb', loadDigits(value))
+  }
+
+  // The arrows step the load by 500 lb, as the number field's spinner did. Backspace or Delete next to a thousands
+  // separator removes the neighbouring digit instead of doing nothing.
+  function onLoadKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      const step = event.key === 'ArrowUp' ? 500 : -500
+      update('load_lb', String(Math.min(MAX_LOAD_LB, Math.max(1, (hasLoad ? load : 0) + step))))
+      return
+    }
+    const { value, selectionStart, selectionEnd } = event.currentTarget
+    if ((event.key !== 'Backspace' && event.key !== 'Delete') || selectionStart !== selectionEnd || selectionStart === null) return
+    const next = event.key === 'Backspace' ? selectionStart - 1 : selectionStart
+    if (next < 0 || next >= value.length || /\d/.test(value[next])) return
+    event.preventDefault()
+    const digitsBefore = value.slice(0, next).replace(/\D/g, '').length
+    const remove = event.key === 'Backspace' ? digitsBefore - 1 : digitsBefore
+    const digits = values.load_lb
+    if (remove < 0 || remove >= digits.length) return
+    loadCaret.current = remove
+    update('load_lb', loadDigits(digits.slice(0, remove) + digits.slice(remove + 1)))
+  }
+
+  useLayoutEffect(() => {
+    const input = loadRef.current
+    const digits = loadCaret.current
+    if (!input || digits === null) return
+    loadCaret.current = null
+    let seen = 0
+    let position = 0
+    while (position < input.value.length && seen < digits) {
+      if (/\d/.test(input.value[position])) seen += 1
+      position += 1
+    }
+    input.setSelectionRange(position, position)
+  })
 
   function changePicked(next: Record<PlaceField, PlaceSuggestion | null>) {
     setPicked(next)
@@ -224,15 +279,15 @@ export function TripForm({
       <div className="form__row">
         <Field id="load_lb" label={t('Load (lb)')} error={errors.load_lb}>
           <input
+            ref={loadRef}
             id="load_lb"
             name="load_lb"
-            type="number"
+            type="text"
             inputMode="numeric"
-            min={1}
-            max={MAX_LOAD_LB}
-            step={500}
-            value={values.load_lb}
-            onChange={onText('load_lb')}
+            autoComplete="off"
+            value={formatLoadInput(values.load_lb)}
+            onChange={onLoadChange}
+            onKeyDown={onLoadKeyDown}
             aria-invalid={!!errors.load_lb}
             aria-describedby={errors.load_lb ? 'load_lb-error' : 'load_lb-hint'}
           />

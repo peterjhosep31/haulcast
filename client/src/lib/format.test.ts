@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDateTime, formatDuration, formatWindWithGust, formatMiles, formatWeight, localInputToIso, nextFullHour, toLocalInputValue } from './format'
+import { formatDateTime, formatDuration, formatWindWithGust, formatMiles, formatLoadInput, formatWeight, loadDigits, localInputToIso, nextFullHour, toLocalInputValue } from './format'
 
 describe('format', () => {
   it('formats durations in hours and minutes', () => {
@@ -11,6 +11,16 @@ describe('format', () => {
   it('formats miles and weights with thousands separators', () => {
     expect(formatMiles(1234.4)).toBe('1,234 mi')
     expect(formatWeight(42_000)).toBe('42,000 lb')
+  })
+
+  it('shows the load with separators and keeps only its digits', () => {
+    expect(formatLoadInput('50000')).toBe('50,000')
+    expect(formatLoadInput('')).toBe('')
+    expect(loadDigits('50,000')).toBe('50000')
+    expect(loadDigits('50.000')).toBe('50000')
+    expect(loadDigits('0042abc')).toBe('42')
+    expect(loadDigits('1234567890')).toBe('123456')
+    expect(loadDigits('0')).toBe('0')
   })
 
   it('writes a local date for datetime-local inputs', () => {
