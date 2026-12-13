@@ -106,7 +106,7 @@ export function RouteCard({ route, best, recommended, excluded, selected, onSele
       <p className="card__risk">
         <span>
           {t('Average risk')}{' '}
-          <strong>{summary.average_risk === null ? t('unknown') : `${summary.average_risk.toFixed(2)} / 3`}</strong>
+          <strong>{summary.average_risk === null ? t('unknown') : `${summary.average_risk.toFixed(2)} / 4`}</strong>
         </span>
         <span>
           {t('Worst')} <RiskBadge level={summary.max_level} />
